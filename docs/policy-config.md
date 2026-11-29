@@ -267,6 +267,6 @@ data:
 
 ## 连续段与监督
 
-wholebody 把一次开录到停录导出为一个 episode：多个连续 segment 分别重采样后按顺序合入，暂停区间不补帧，详见 [wholebody 导出文档](../../wholebody/docs/user/collect/export.md)。导出固定 `action_supervision: command`，不把 state 改名为 action；需要测量监督时用 `policy.action.pose.source: state`（或 `joint.source: state`）选择，旧的 `action_supervision: state` 导出会被拒绝。
+wholebody 把一次开录到停录导出为一个 episode：多个连续 segment 分别重采样后按顺序合入，暂停区间不补帧，详见 [wholebody 数据集文档](../../wholebody/docs/user/collect/datasets.md)。导出固定 `action_supervision: command`，不把 state 改名为 action；需要测量监督时用 `policy.action.pose.source: state`（或 `joint.source: state`）选择，旧的 `action_supervision: state` 导出会被拒绝。
 
 两个训练入口都调用 `validate_dataset_contract`，检查所需列、向量维度、fps、已声明的 base_link / flange / rot6d 和监督方式，并拒绝显式声明 `segment_policy: concatenated` 的数据。它不会从缺省字段识别暂停拼接点，`TemporalDataset` 也只按 episode 边界裁切，所以时序窗口可能跨越同一 episode 内的片段连接处；用多片段录制训练前需自行确认连续性。
