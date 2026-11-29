@@ -276,7 +276,7 @@ policy:
 
 ## 6. 快照到业务列
 
-Wholebody 的 `FrameLayout` 按 G2 契约组装关节、位姿和夹爪数值列。G2 插件声明相机和插值通道，并提供帧投影入口。 [G2 布局](../../wholebody/plugins/recording/recorder/layout.py) · [G2 录制插件](../../wholebody/plugins/recording/episode_recorder_bridge/recorder_plugin.py)
+Wholebody 的 `FrameLayout` 按 G2 契约组装关节、位姿和夹爪数值列。G2 插件声明相机和插值通道，并提供帧投影入口。 [G2 布局](../../wholebody/plugins/recording/g2/layout.py) · [G2 录制插件](../../wholebody/plugins/recording/episode_recorder_bridge/recorder_plugin.py)
 
 ## 7. 必需字段
 
