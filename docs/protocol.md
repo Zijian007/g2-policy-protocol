@@ -68,12 +68,16 @@ actions = p.parse_response(response, request_id=1, metadata=metadata)
 - **夹爪**：绝对闭合比例，0 为全开，1 为全闭。
 - **关节向量 joint16**：每臂 7 个关节角（rad）加夹爪，左臂在前。
 
+对每侧法兰，`R = R_base_flange` 将法兰局部向量旋转到 `base_link`；`R` 的三列分别是局部 X、Y、Z 轴在基座中的方向。左右法兰各用自己的旋转矩阵，共用父系不要求同名轴同向或直接镜像。协议不额外交换或取反右臂坐标轴；位姿的平移描述法兰原点，夹爪开合量不改变该原点。 [数据集坐标与局部轴](lerobot-format.md#左右法兰的局部轴)
+
 **动作**：server 返回完整双臂**绝对目标**，pose_target 为 `(步数, 20)`，joint_position 为 `(步数, 16)`，步数为 1 到 `action_horizon`。
 
 - 单臂模型（`arm="right"`）也要返回完整 20 维，未执行一侧填当前实测值。
 - 模型内部用的增量、其他旋转表示、补齐维度等，都由 server 适配层还原后再返回。
 - 动作的时间间隔为 `1 / policy_hz`。`policy_hz` 是动作时间轴的频率，不是 GPU 每秒推理次数。
 - 限速、可达性和关节规划由 wholebody 控制层负责，协议不检查。
+
+单臂模型未执行侧填实测值，是线上完整双臂返回布局的规则；Wholebody VR 录制列可保留松握后的目标，不能将该 wire 规则反推为数据集中所有未激活侧 action 都等于 state。 [录制 state/action 规则](lerobot-format.md#43-state-和-action)
 
 **图像**：RGB uint8，形状 H×W×3，相机名为 `head_color`、`hand_left_color`、`hand_right_color`。client 按 metadata 声明的尺寸缩放，按声明的方式编码，server 收到后再解码。
 

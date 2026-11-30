@@ -170,6 +170,8 @@ T_target(i) = timing 指定的第 i 个目标在 base_link 下的末端位姿
 
 这里的 `T_current` 由 `action.pose.reference.source` 选择，`T_target(i)` 由 `action.pose.source` 选择；两者都使用 Action 分支的坐标设置，不由 State 输入分支的编码方式决定。`ee_frame: flange` 表示末端点是法兰；命名 TCP 则先应用 `flange_to_tcp` 固定变换。
 
+上述计算对左右臂分别执行，不会把右法兰轴重定义成左法兰轴。`se3` 的平移 `R_ref.T @ (p_target - p_ref)` 沿各侧参考末端的局部轴表达；同样的局部 X/Y 增量，在左右臂上可能对应不同的基座方向。公共父系变换的抵消不代表左右局部轴已经对齐。 [法兰局部轴定义](lerobot-format.md#左右法兰的局部轴)
+
 对于 `se3`，若对参考和目标共同应用同一个父系变换 `A`，该变换会抵消：
 
 ```text
@@ -193,6 +195,8 @@ coordinates:
 ```
 
 命名 TCP 仍须提供左右臂 `flange_to_tcp` 标定。父坐标系只接受 base_link / arm_base_link；训练 YAML 不接受 `base_to_parent`。
+
+这里的 TCP 转换属于显式配置的模型内部编码；Wholebody 原始录制与线上位姿仍为法兰，不因选择 `arm_base_link`、delta 或 `se3` 而变成 TCP。`source: action` 读取记录的目标列，其中可能包含 VR 松握后保留的目标或无目标时的实测回退；需要实测监督时显式选择 `source: state`。 [录制语义](lerobot-format.md#43-state-和-action)
 
 选择 arm_base_link 时，数据集必须包含 `state.arm_base`（9 维 xyz + rot6d），表示 base_link 下的实测腰部末端位姿。采样器在当前观测时刻 t 插值平移和 SO(3) 旋转，然后计算 `T_armbase←base(t) = inverse(T_base←armbase(t))`。整个历史输入、预测 chunk 和差分参考共用这一变换，不读取未来腰部状态。episode 起点之前仍重复首帧。
 
