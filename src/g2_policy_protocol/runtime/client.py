@@ -137,7 +137,7 @@ class PolicyClient:
                 budget = max(0.001, deadline - time.monotonic())
                 if stop_event is not None:
                     budget = min(budget, 0.25)
-                self._ws = connect(self._uri, compression=None, max_size=None, open_timeout=budget)
+                self._ws = connect(self._uri, compression=None, max_size=None, open_timeout=budget, proxy=None)
                 if self._cancelled:
                     raise ConnectionError("policy client cancelled")
                 budget = max(0.001, deadline - time.monotonic())
