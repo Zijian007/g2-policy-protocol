@@ -37,6 +37,8 @@ def test_vector_layout_constants():
     assert p.JOINT_DIM == len(p.JOINT_FIELDS) == 16
     assert p.POSE_FIELDS[9] == "left_gripper" and p.POSE_FIELDS[10] == "right_x"
     assert p.build_action_spec("joint_position")["fields"] == list(p.JOINT_FIELDS)
+    assert p.build_action_spec("pose_target")["source"] == "action"
+    assert p.build_action_spec("pose_target", source="state")["source"] == "state"
 
 
 @pytest.mark.parametrize("quantity", ["pose_target", "joint_position"])
@@ -148,6 +150,7 @@ def _with_action_spec(**changes):
         {"execution_steps": 51},
         {"schema_version": "obsolete"},
         _with_action_spec(control_quantity="eef_twist"),
+        _with_action_spec(source="command"),
         _with_action_spec(dim=32),
         _with_action_spec(frame="world"),
         _with_action_spec(ee_frame="tcp"),

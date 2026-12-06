@@ -2,9 +2,7 @@
 
 ## 当前状态
 
-2026-11-30 · Codex · `g2-dc` · `main` @ `3018828`（文档修改未提交）。数据格式、通信协议和 policy 配置文档已补充法兰局部轴、rot6d 列向量、左右右手系及 VR 松握目标保留与无目标回退规则，明确录制与线上单臂填充边界。没有修改协议字段、版本或运行代码。工作区 1,734 个文档链接检查及 `git diff --check` 通过；本次未运行代码测试、适配器配对检查或真机，未提交、未推送。
-
-此前整合协议适配和录制契约分支时，协议仓全量测试及 wholebody 离线回归通过，完整跨仓检查仍待在适配器环境执行。
-[合并验证](records/2026-11-25-consolidate-protocol-branches.md)
+2026-12-06 · Antigravity · `g2-dc` · `main`（基于 `2dd9c2e`）。`g2.policy.v3` 握手 `action_spec` 新增必填 `source`（`action` / `state`），由 `policy_capabilities()` 从 checkpoint 配置自动推导，供客户端按动作来源显式选择位姿前瞻补偿（配对 `wholebody`）。`g2-policy-protocol` 391 项单测与 `ruff`、`wholebody` 离线回归全部通过；GPU 侧需同步拉取并重启推理服务。
+[握手 action_spec.source](records/2026-12-06-action-spec-source.md) · [合并验证](records/2026-11-25-consolidate-protocol-branches.md)
 
 [待办](todo.md)

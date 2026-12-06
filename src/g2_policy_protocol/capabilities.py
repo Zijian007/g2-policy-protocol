@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from . import protocol
 from .contracts.policy import (
     PolicySemantics,
+    action_source,
     command_reference_kinds,
     control_quantity,
     uses_arm_base,
@@ -34,7 +35,7 @@ def policy_capabilities(
     return {
         "policy_hz": 1 / action_interval_s,
         "reset_supported": reset,
-        "action_spec": protocol.build_action_spec(control_quantity(policy)),
+        "action_spec": protocol.build_action_spec(control_quantity(policy), source=action_source(policy)),
         "observation_spec": {
             "pose": needs_pose,
             "joint": needs_joint,

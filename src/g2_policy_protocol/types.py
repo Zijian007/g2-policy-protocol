@@ -45,6 +45,7 @@ FRAME = "base_link"
 EE_FRAME = "flange"
 ACTION_SEMANTICS = "absolute"
 CONTROL_QUANTITIES = ("pose_target", "joint_position")
+ACTION_SOURCES = ("action", "state")
 
 ENCODING_VALUES = ("msgpack", "json")
 ARM_VALUES = ("both", "left", "right")
@@ -89,6 +90,7 @@ class ActionSpec(TypedDict):
     """
 
     control_quantity: str
+    source: str
     dim: int
     fields: list[str]
     units: list[str]

@@ -21,6 +21,7 @@ from . import validation as check
 from .constraints import validate_rigid_transform
 from .types import (
     ACTION_SEMANTICS,
+    ACTION_SOURCES,
     ACTION_TYPE,
     ARM_VALUES,
     CAMERA_IDS,
@@ -119,7 +120,7 @@ def cameras_for_arm(arm: str) -> tuple[str, ...]:
     raise ValueError(f"unsupported arm: {arm!r}")
 
 
-def build_action_spec(control_quantity: str = "pose_target") -> ActionSpec:
+def build_action_spec(control_quantity: str = "pose_target", *, source: str = "action") -> ActionSpec:
     """Canonical dual-arm wire layout, independent of the model's internal action space."""
     if control_quantity == "pose_target":
         names, units = POSE_FIELDS, POSE_SIDE_UNITS
@@ -127,8 +128,10 @@ def build_action_spec(control_quantity: str = "pose_target") -> ActionSpec:
         names, units = JOINT_FIELDS, JOINT_SIDE_UNITS
     else:
         raise ValueError(f"unsupported control_quantity {control_quantity!r}")
+    check.one_of(source, ACTION_SOURCES, "action_spec.source")
     return {
         "control_quantity": control_quantity,
+        "source": source,
         "dim": len(names),
         "fields": list(names),
         "units": list(units) * len(SIDES),
@@ -255,6 +258,7 @@ def validate_metadata(
     check.one_of(
         metadata["action_spec"]["control_quantity"], CONTROL_QUANTITIES, "metadata.action_spec.control_quantity"
     )
+    check.one_of(metadata["action_spec"]["source"], ACTION_SOURCES, "metadata.action_spec.source")
     observation = metadata["observation_spec"]
     _fields(observation, ObservationSpec, "metadata.observation_spec")
     for key in ("pose", "joint", "prompt"):
@@ -270,7 +274,7 @@ def validate_metadata(
     check.number(timing["action_dt"], "metadata.timing.action_dt", exclusive_minimum=0)
     check.number(timing["first_target_offset_s"], "metadata.timing.first_target_offset_s", minimum=0)
     action_spec = metadata["action_spec"]
-    if action_spec != build_action_spec(action_spec["control_quantity"]):
+    if action_spec != build_action_spec(action_spec["control_quantity"], source=action_spec["source"]):
         raise ValueError(f"action_spec must use the canonical layout, units and frames{_VERSION_HINT}")
     observation = metadata["observation_spec"]
     if metadata["requires_joint_state"] != observation["joint"]:

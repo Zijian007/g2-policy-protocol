@@ -83,6 +83,11 @@ def control_quantity(policy: PolicySemantics) -> str:
     return QUANTITIES[kind][branch["quantity"]]
 
 
+def action_source(policy: PolicySemantics) -> str:
+    _, branch = active_action(policy)
+    return branch["source"]
+
+
 def uses_kind(policy: PolicySemantics, kind: str) -> bool:
     """True when pose/joint values are needed as state or action."""
     return policy["state"][kind]["enabled"] or policy["action"][kind]["enabled"]

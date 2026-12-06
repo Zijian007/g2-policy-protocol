@@ -231,6 +231,13 @@ def test_se3_action_advertises_only_the_needed_command_context(source, context):
     assert set(caps["observation_spec"]["context_keys"]) == ({context} if context else set())
 
 
+@pytest.mark.parametrize("source", ["action", "state"])
+def test_policy_capabilities_exposes_action_source(source):
+    policy = resolve_policy({"action": {"pose": {"source": source}}}, horizon=3)
+    caps = policy_capabilities(policy, [], prompt=False, reset=True)
+    assert caps["action_spec"]["source"] == source
+
+
 def test_relative_labels_do_not_mutate_config_or_observations():
     raw = {
         "action": {"pose": {"delta": True, "method": "component", "reference": {"source": "action", "scope": "step"}}}

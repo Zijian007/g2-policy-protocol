@@ -107,7 +107,7 @@ G2 后端从已解析的 checkpoint policy 契约生成观测与时序。LeRobot
 
 开启可选能力时还会用到 `requires_joint_state`、`rtc_supported`、`reset_supported`、`observation_spec`、`action_spec`、`extensions`，见下一节。
 
-metadata 里还有一些字段由上述参数自动推导，并在握手时校验一致性，一般不需要手写：`protocol`（固定 `g2.policy.v3`）、`timing.action_dt`（等于 `1/policy_hz`）、`action_spec` 的字段名、单位和坐标系。
+metadata 里还有一些字段由上述参数自动推导，并在握手时校验一致性，一般不需要手写：`protocol`（固定 `g2.policy.v3`）、`timing.action_dt`（等于 `1/policy_hz`）、`action_spec` 的动作来源（`source`: `action` 指令 / `state` 实测轨迹）、字段名、单位和坐标系。
 
 ## 可选能力
 
@@ -116,7 +116,7 @@ metadata 里还有一些字段由上述参数自动推导，并在握手时校�
 ### 关节状态与关节控制
 
 - **模型需要关节角作为输入**：设 `requires_joint_state=True`，client 会在 obs 中加入 `joint_state`（joint16）。
-- **模型输出关节角**：设 `action_spec=p.build_action_spec("joint_position")`，动作变为 `(步数, 16)` 的 joint16。默认的 `pose_target` 输出 pose20。
+- **模型输出关节角**：设 `action_spec=p.build_action_spec("joint_position", source=...)`，动作变为 `(步数, 16)` 的 joint16。默认的 `pose_target` 输出 pose20。`source` 声明训练动作标签来源（`action` = 遥操指令，`state` = 实测物理轨迹），由 `policy_capabilities()` 从 checkpoint 配置自动推导，客户端据此决定是否启用位姿前瞻补偿。
 
 wholebody 只执行已绑定执行器的控制量，否则会在打开硬件前拒绝。
 
