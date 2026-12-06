@@ -11,15 +11,15 @@ def mixture_fingerprint(*parts: Any) -> str:
 
 
 def dataset_identity(root: str | Path) -> str:
-    """Hash metadata contents and payload file stats; do not read large videos."""
+    """Hash metadata contents and payload file sizes; ignore mtimes and host mount paths."""
     root = Path(root)
-    digest = hashlib.sha256(str(root.resolve()).encode())
+    digest = hashlib.sha256()
     for directory in ("meta", "data", "videos"):
         for path in sorted((root / directory).rglob("*")):
             if not path.is_file():
                 continue
             stat = path.stat()
-            digest.update(json.dumps([str(path.relative_to(root)), stat.st_size, stat.st_mtime_ns]).encode())
+            digest.update(json.dumps([str(path.relative_to(root)), stat.st_size]).encode())
             if directory == "meta":
                 digest.update(path.read_bytes())
     return digest.hexdigest()

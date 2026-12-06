@@ -98,3 +98,38 @@ def test_source_digest_tracks_nested_shared_code(tmp_path, monkeypatch):
     assert contract_digest != original_digest
     encoding_source.write_text("changed action encoding")
     assert fingerprints.source_digest() != contract_digest
+
+
+def test_dataset_identity_ignores_mtime_and_mount_path_but_tracks_content(tmp_path):
+    import os
+    import shutil
+
+    from g2_policy_protocol.processing.fingerprints import dataset_identity
+
+    first = tmp_path / "disk_a" / "ds"
+    (first / "meta").mkdir(parents=True)
+    (first / "data").mkdir(parents=True)
+    (first / "videos").mkdir(parents=True)
+    (first / "meta" / "info.json").write_text('{"codebase_version": "v2.1"}')
+    payload = first / "data" / "episode_000000.parquet"
+    payload.write_bytes(b"0123456789")
+    (first / "videos" / "cam.mp4").write_bytes(b"video-bytes")
+
+    baseline = dataset_identity(first)
+
+    # Touching mtime must not invalidate the identity.
+    os.utime(payload, (1_700_000_000, 1_700_000_000))
+    assert dataset_identity(first) == baseline
+
+    # Moving/copying to another mount path must keep the same identity.
+    second = tmp_path / "disk_b" / "relocated"
+    shutil.copytree(first, second)
+    os.utime(second / "meta" / "info.json", (1_700_000_123, 1_700_000_123))
+    assert dataset_identity(second) == baseline
+
+    # Changing metadata content or payload file size must change the identity.
+    (second / "meta" / "info.json").write_text('{"codebase_version": "v2.1", "note": "updated"}')
+    assert dataset_identity(second) != baseline
+
+    payload.write_bytes(b"0123456789-extra")
+    assert dataset_identity(first) != baseline
