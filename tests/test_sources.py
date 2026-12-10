@@ -6,28 +6,42 @@ from g2_policy_protocol.processing.mixture import MixtureIndex, repeat_plan
 from g2_policy_protocol.runtime.images import resize_rgb
 
 
-def test_paths_and_legacy_configuration(tmp_path):
-    legacy = resolve_sources({"root": "./data", "repo_id": "owner/task"}, base_dir=tmp_path)
-    assert legacy[0]["path"] == str(tmp_path / "data/owner/task")
-    assert legacy[0]["repo_id"] == "owner/task"
+def test_single_path_and_multi_source_resolution(tmp_path):
+    rel = resolve_sources({"root": "./data", "path": "owner/task"}, base_dir=tmp_path)
+    assert rel[0]["path"] == str(tmp_path / "data/owner/task")
+    assert rel[0]["repo_id"].startswith("local/")
+
+    abs_dir = tmp_path / "exports/umi_right"
+    absolute = resolve_sources({"root": "./ignored", "path": str(abs_dir)}, base_dir=tmp_path)
+    assert absolute[0]["path"] == str(abs_dir)
+    assert absolute[0]["repo_id"] == resolve_sources({"path": str(abs_dir)}, base_dir=tmp_path)[0]["repo_id"]
+
     sources = resolve_sources({"sources": [{"path": "a"}, {"path": str(tmp_path / "b")}]}, base_dir=tmp_path)
     assert [s["path"] for s in sources] == [str(tmp_path / "data/a"), str(tmp_path / "b")]
+
+    shorthand = resolve_sources({"sources": ["a", str(tmp_path / "b")]}, base_dir=tmp_path)
+    assert shorthand == sources
 
 
 @pytest.mark.parametrize(
     "data",
     [
         {},
-        {"repo_id": "a", "sources": [{"path": "b"}]},
+        {"repo_id": "owner/task"},
+        {"path": "a", "sources": [{"path": "b"}]},
+        {"path": ""},
+        {"path": "hf://org/task"},
         {"sources": []},
+        {"sources": [""]},
         {"sources": [{"path": "a", "weight": 1}, {"path": "b"}]},
+        {"sources": [{"path": "a", "weight": 1}, "b"]},
         {"sources": [{"path": "a", "weight": float("nan")}]},
         {"sources": [{"path": "a", "weight": True}]},
         {"sources": [{"path": "a", "weight": "automatic"}]},
         {"sources": [{"path": "a", "weight": "auto"}, {"path": "b", "weight": 1}]},
         {"sources": [{"path": "a", "weight": "auto"}, {"path": "b"}]},
         {"sources": [{"path": "a"}, {"path": "a"}]},
-        {"repo_id": "../a"},
+        {"sources": ["a", "a"]},
         {"sources": [{"path": "a", "repo_id": "b"}]},
         {"sources": [{"path": "a"}], "image_size": [0, 224]},
     ],

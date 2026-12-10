@@ -253,8 +253,8 @@ data:
       weight: 1
 ```
 
-- `data.repo_id` 与 `data.sources` 互斥。旧单源配置保持有效；新列表使用 `path`。
-- 相对 `path` 相对于 `data.root`，绝对路径直接使用；`root` 默认 `./data`，相对训练仓库根目录解析。名称默认取填写的 path，必须唯一。
+- `data.path`（单源）与 `data.sources`（多源）互斥；多源支持纯路径字符串列表（自然混合）或 `{ path, name?, weight? }` 对象列表。
+- 相对路径基于 `data.root` 解析，绝对路径直接使用（自动忽略 `data.root`）；`root` 默认 `./data`，相对训练仓库根目录解析。源名默认取填写的 path，必须唯一。
 - 所有源都不写 `weight`，或所有源都写 `weight: auto` 时，按有效样本数量自然混合；全部填写有限正权重时按完整 episode 重复近似加权，不能只填一部分。权重 3:1 表示目标采样比例约 75%:25%，不要求每个 batch 配平。启动/inspect 输出实际占比；长短 episode 和小数重复会影响精度。`auto` 不能和数字权重混用。
 - 训练只复制索引，不合并或修改源数据。历史帧和动作 chunk 不跨 episode 或数据源。
 - LeRobot 启用验证集时，在每个源内部按 episode 划分；验证集不重复、不加权，使用训练集归一化统计量。
