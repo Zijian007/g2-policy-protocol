@@ -35,6 +35,30 @@ g2_lerobot:
         key: state.arm_base
         shape: [9]
         layout: [arm_base_xyz, arm_base_rot6d]
+      body_effort:
+        key: state.body_effort
+        shape: [22]
+        layout: [idx01..05, idx21..27, idx61..67, idx11..13]
+      body_motor_velocity:
+        key: state.body_motor_velocity
+        shape: [22]
+        layout: [idx01..05, idx21..27, idx61..67, idx11..13]
+      body_motor_current:
+        key: state.body_motor_current
+        shape: [22]
+        layout: [idx01..05, idx21..27, idx61..67, idx11..13]
+      ee_wrench:
+        key: state.ee_wrench
+        shape: [12]
+        layout: [left_fx..left_tz, right_fx..right_tz]
+      ee_twist:
+        key: state.ee_twist
+        shape: [12]
+        layout: [left_vx..left_wz, right_vx..right_wz]
+      arm_disturbance_force:
+        key: state.arm_disturbance_force
+        shape: [14]
+        layout: [left_joint_1..7, right_joint_1..7]
 
     action:
       joint:
@@ -188,7 +212,20 @@ state.arm_base [9]   arm_base_link 在 base_link 下的 xyz + rot6d
 
 `state.arm_base` 只在 policy 内部使用 `arm_base_link` 参考系时必需。
 
-### 3.4 图像
+### 3.4 上身动力学与末端接触状态（可选遥测列）
+
+```text
+state.body_effort           [22]  全上身 22 轴实测关节力矩 (N·m)
+state.body_motor_velocity   [22]  全上身 22 轴实测电机速度 (rad/s)
+state.body_motor_current    [22]  全上身 22 轴实测电机电流 (A)
+state.ee_wrench             [12]  左右法兰 6D 力/力矩 [left fx..tz, right fx..tz] (N / N·m)
+state.ee_twist              [12]  左右法兰 6D 速度 [left vx..wz, right vx..wz] (m/s / rad/s)
+state.arm_disturbance_force [14]  左右臂 14 轴外扰力矩 [left 1..7, right 1..7] (N·m)
+```
+
+全上身 22 轴固定按 `torso(idx01..05) + left_arm(idx21..27) + right_arm(idx61..67) + head(idx11..13)` 顺序排列。`state.ee_wrench` 与 `state.ee_twist` 与 `state.pose` 同源，均对应左右末端法兰 `arm_l_end_link` / `arm_r_end_link`。
+
+### 3.5 图像
 
 相机短名映射为：
 

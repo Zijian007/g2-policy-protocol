@@ -74,6 +74,12 @@ class DiskColumnKeys:
     state_torso: str = "state.torso"
     state_head: str = "state.head"
     state_arm_base: str = "state.arm_base"
+    state_body_effort: str = "state.body_effort"
+    state_body_motor_velocity: str = "state.body_motor_velocity"
+    state_body_motor_current: str = "state.body_motor_current"
+    state_ee_wrench: str = "state.ee_wrench"
+    state_ee_twist: str = "state.ee_twist"
+    state_arm_disturbance_force: str = "state.arm_disturbance_force"
     action_pose: str = "action.pose"
     action_joint: str = "action.joint"
     action_torso: str = "action.torso"
@@ -131,7 +137,19 @@ TORSO_FIELDS = (
     "idx04_body_joint4", "idx05_body_joint5",
 )
 HEAD_FIELDS = ("idx11_head_joint1", "idx12_head_joint2", "idx13_head_joint3")
+LEFT_ARM_PHYSICAL_JOINTS = tuple(f"idx{20 + i}_arm_l_joint{i}" for i in range(1, 8))
+RIGHT_ARM_PHYSICAL_JOINTS = tuple(f"idx{60 + i}_arm_r_joint{i}" for i in range(1, 8))
+BODY_JOINT_FIELDS = (
+    TORSO_FIELDS + LEFT_ARM_PHYSICAL_JOINTS + RIGHT_ARM_PHYSICAL_JOINTS + HEAD_FIELDS
+)
 ARM_BASE_FIELDS = ("arm_base_x", "arm_base_y", "arm_base_z", *(f"arm_base_rot6d_{i}" for i in range(6)))
+EE_WRENCH_SIDE_FIELDS = ("fx", "fy", "fz", "tx", "ty", "tz")
+EE_WRENCH_SIDE_UNITS = ("N", "N", "N", "N*m", "N*m", "N*m")
+EE_WRENCH_FIELDS = tuple(f"{side}_{name}" for side in SIDES for name in EE_WRENCH_SIDE_FIELDS)
+EE_TWIST_SIDE_FIELDS = ("vx", "vy", "vz", "wx", "wy", "wz")
+EE_TWIST_SIDE_UNITS = ("m/s", "m/s", "m/s", "rad/s", "rad/s", "rad/s")
+EE_TWIST_FIELDS = tuple(f"{side}_{name}" for side in SIDES for name in EE_TWIST_SIDE_FIELDS)
+ARM_DISTURBANCE_FIELDS = tuple(f"{side}_joint_{i}" for side in SIDES for i in range(1, 8))
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,6 +180,7 @@ class G2LerobotContract:
         pose_units = POSE_SIDE_UNITS * len(self.pose.sides)
         torso_units = ("rad",) * len(TORSO_FIELDS)
         head_units = ("rad",) * len(HEAD_FIELDS)
+        body_count = len(BODY_JOINT_FIELDS)
         return (
             DatasetColumn("state_joint", cols.state_joint, self.joint.names, joint_units),
             DatasetColumn("action_pose", cols.action_pose, self.pose.names, pose_units, frame=self.pose_frame),
@@ -172,6 +191,17 @@ class G2LerobotContract:
             DatasetColumn("state_head", cols.state_head, HEAD_FIELDS, head_units),
             DatasetColumn("action_head", cols.action_head, HEAD_FIELDS, head_units),
             DatasetColumn("state_arm_base", cols.state_arm_base, ARM_BASE_FIELDS, POSE_SIDE_UNITS[:-1], frame=self.pose_frame),
+            DatasetColumn("state_body_effort", cols.state_body_effort, BODY_JOINT_FIELDS, ("N*m",) * body_count),
+            DatasetColumn("state_body_motor_velocity", cols.state_body_motor_velocity, BODY_JOINT_FIELDS, ("rad/s",) * body_count),
+            DatasetColumn("state_body_motor_current", cols.state_body_motor_current, BODY_JOINT_FIELDS, ("A",) * body_count),
+            DatasetColumn("state_ee_wrench", cols.state_ee_wrench, EE_WRENCH_FIELDS, EE_WRENCH_SIDE_UNITS * len(SIDES)),
+            DatasetColumn("state_ee_twist", cols.state_ee_twist, EE_TWIST_FIELDS, EE_TWIST_SIDE_UNITS * len(SIDES)),
+            DatasetColumn(
+                "state_arm_disturbance_force",
+                cols.state_arm_disturbance_force,
+                ARM_DISTURBANCE_FIELDS,
+                ("N*m",) * len(ARM_DISTURBANCE_FIELDS),
+            ),
         )
 
 
@@ -188,6 +218,7 @@ def recorded_video_keys(
 G2 = G2LerobotContract()
 
 __all__ = [
+    "BODY_JOINT_FIELDS",
     "G2",
     "SIDES",
     "CameraKeys",

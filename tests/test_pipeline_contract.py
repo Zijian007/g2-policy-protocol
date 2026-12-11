@@ -5,7 +5,7 @@ import pytest
 
 from g2_policy_protocol import protocol
 from g2_policy_protocol.capabilities import policy_capabilities
-from g2_policy_protocol.contracts.dataset import validate_dataset_contract
+from g2_policy_protocol.contracts.dataset import G2, validate_dataset_contract
 from g2_policy_protocol.contracts.policy import resolve_policy
 
 
@@ -117,3 +117,31 @@ def test_arm_base_requires_recorded_nine_dimensional_pose_and_wire_context(group
     validate_dataset_contract(features, {}, policy, ())
     metadata = policy_capabilities(policy, (), prompt=False, reset=True)
     assert metadata["observation_spec"]["context_keys"] == ["base_to_parent"]
+
+
+def test_extended_telemetry_columns_have_consistent_layouts_and_keep_policy_contract_compatible():
+    by_role = {column.role: column for column in G2.numeric_columns()}
+    expected = {
+        "state_body_effort": ("state.body_effort", 22, "N*m"),
+        "state_body_motor_velocity": ("state.body_motor_velocity", 22, "rad/s"),
+        "state_body_motor_current": ("state.body_motor_current", 22, "A"),
+        "state_ee_wrench": ("state.ee_wrench", 12, "N"),
+        "state_ee_twist": ("state.ee_twist", 12, "m/s"),
+        "state_arm_disturbance_force": ("state.arm_disturbance_force", 14, "N*m"),
+    }
+    for role, (key, dim, first_unit) in expected.items():
+        col = by_role[role]
+        assert col.key == key
+        assert len(col.names) == dim
+        assert len(col.units) == dim
+        assert col.units[0] == first_unit
+        assert col.dtype == "float32"
+
+    # Extra telemetry columns must not break existing pose/joint policy validation.
+    policy = resolve_policy({}, horizon=4)
+    features = {
+        "state.pose": {"shape": [20]},
+        "action.pose": {"shape": [20]},
+        **{key: {"shape": [dim]} for key, dim, _ in expected.values()},
+    }
+    validate_dataset_contract(features, {"fps": 30}, policy, ())
