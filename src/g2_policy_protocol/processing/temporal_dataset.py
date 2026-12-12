@@ -14,6 +14,7 @@ from g2_policy_protocol.contracts.policy import (
     KINDS,
     PolicySemantics,
     command_reference_kinds,
+    state_uses_kind,
     uses_arm_base,
     uses_kind,
 )
@@ -77,7 +78,7 @@ class TemporalDataset:
         self.source_fps = float(dataset.meta.fps)
         self.sample_hz = float(policy["timing"]["sample_hz"])
         self.action_indices = np.arange(horizon) if action_indices is None else np.asarray(action_indices)
-        self.state_modalities = tuple(kind for kind in KINDS if policy["state"][kind]["enabled"])
+        self.state_modalities = tuple(kind for kind in KINDS if state_uses_kind(policy, kind))
         self.state_columns = [f"state.{kind}" for kind in KINDS if uses_kind(policy, kind)]
         self.reference_columns = [(f"g2.command_{kind}", f"action.{kind}") for kind in command_reference_kinds(policy)]
         self._normalization_rows = None
