@@ -19,10 +19,14 @@ from g2_policy_protocol.contracts.policy import (
     Coordinates,
     PolicySemantics,
     active_action,
+    gripper_source,
+    is_legacy_policy,
+    resolve_policy,
 )
-from g2_policy_protocol.types import JOINT_ARM_DIM, JOINT_DIM, POSE_DIM
+from g2_policy_protocol.types import JOINT_ARM_DIM, JOINT_DIM, POSE_ARM_DIM, POSE_DIM
 
 from .geometry import (
+    ROTATION_WIDTHS,
     arm_slice,
     from_policy_frame,
     matrix_to_pose,
@@ -50,6 +54,22 @@ References = TypedDict(
 )
 
 
+def _read_state_history(
+    observation: Mapping[str, ArrayLike], kind: str, history_steps: int, arm: ArmSelection
+) -> NDArray:
+    width = _WIRE_DIMS[kind]
+    history_key = f"observation/{kind}_history"
+    key = history_key if history_key in observation else f"observation/{kind}"
+    values = np.asarray(observation[key], dtype=np.float32)
+    if values.ndim == 1:
+        values = np.tile(values, (history_steps, 1))
+    if values.shape != (history_steps, width):
+        raise ValueError(f"{kind} history must have shape {(history_steps, width)}")
+    if not np.isfinite(values).all():
+        raise ValueError(f"{kind} history must contain finite values")
+    return values[..., arm_slice(arm, width)]
+
+
 def encode_state(
     policy: PolicySemantics,
     observation: Mapping[str, ArrayLike],
@@ -62,32 +82,75 @@ def encode_state(
     Each enabled modality uses its history when provided, otherwise repeats the
     current measured vector. Delta encoding also needs its declared reference.
     ``flatten=False`` keeps (history_steps, dims) for temporal policies.
+    When pose, joint, and gripper are all disabled, returns a 0-D state array.
     """
+    if is_legacy_policy(policy):
+        timing = policy["timing"]
+        policy = resolve_policy(policy, horizon=timing["action_horizon"], sample_hz=timing.get("sample_hz", 30.0))
     history_steps = policy["timing"]["history_steps"]
-    states = []
-    for kind in ("pose", "joint"):
-        branch = policy["state"][kind]
-        if not branch["enabled"]:
-            continue
-        width = _WIRE_DIMS[kind]
-        history_key = f"observation/{kind}_history"
-        key = history_key if history_key in observation else f"observation/{kind}"
-        values = np.asarray(observation[key], dtype=np.float32)
-        if values.ndim == 1:
-            values = np.tile(values, (history_steps, 1))
-        if values.shape != (history_steps, width):
-            raise ValueError(f"{kind} history must have shape {(history_steps, width)}")
-        if not np.isfinite(values).all():
-            raise ValueError(f"{kind} history must contain finite values")
-        selection = arm_slice(arm, width)
-        values = values[..., selection]
-        if kind == "pose":
-            values = _encode_pose_values(values, observation, branch, arm)
-        elif branch["delta"]:
-            reference = _read_reference_vector(observation, "joint", branch["reference"]["source"])[selection]
-            values = _apply_joint_delta(values, reference, branch, inverse=False)
-        states.append(values)
-    result = np.concatenate(states, axis=-1)
+    state_cfg = policy["state"]
+    pose_branch = state_cfg["pose"]
+    joint_branch = state_cfg["joint"]
+    grip_branch = state_cfg["gripper"]
+
+    if not (pose_branch["enabled"] or joint_branch["enabled"] or grip_branch["enabled"]):
+        empty = np.zeros((history_steps, 0), dtype=np.float32)
+        return empty.reshape(-1) if flatten else empty
+
+    num_arms = 2 if arm == "both" else 1
+    grip_src = gripper_source(policy) if grip_branch["enabled"] else None
+    needs_pose = pose_branch["enabled"] or grip_src == "pose"
+    needs_joint = joint_branch["enabled"] or grip_src == "joint"
+
+    pose_values = _read_state_history(observation, "pose", history_steps, arm) if needs_pose else None
+    joint_values = _read_state_history(observation, "joint", history_steps, arm) if needs_joint else None
+
+    pos_out = None
+    rot_out = None
+    if pose_branch["enabled"]:
+        encoded_pose = _encode_pose_values(pose_values, observation, pose_branch, arm)
+        encoded_pose = encoded_pose.reshape(history_steps, num_arms, -1)
+        components = pose_branch["components"]
+        if components["position"]:
+            pos_out = encoded_pose[..., :3]
+        if components["rotation"]:
+            rot_out = encoded_pose[..., 3:-1]
+
+    grip_out = None
+    if grip_branch["enabled"]:
+        if grip_src == "pose":
+            grip_out = pose_values.reshape(history_steps, num_arms, POSE_ARM_DIM)[..., -1:]
+        else:
+            grip_out = joint_values.reshape(history_steps, num_arms, JOINT_ARM_DIM)[..., -1:]
+
+    joint_out = None
+    if joint_branch["enabled"]:
+        encoded_joint = joint_values
+        if joint_branch["delta"]["enabled"]:
+            selection = arm_slice(arm, JOINT_DIM)
+            reference = _read_reference_vector(observation, "joint", joint_branch["delta"]["reference"])[selection]
+            encoded_joint = _apply_joint_delta(encoded_joint, reference, joint_branch, inverse=False)
+        joint_out = encoded_joint.reshape(history_steps, num_arms, JOINT_ARM_DIM)[..., :-1]
+
+    blocks = []
+    pose_side_parts = []
+    if pos_out is not None:
+        pose_side_parts.append(pos_out)
+    if rot_out is not None:
+        pose_side_parts.append(rot_out)
+    gripper_on_pose_side = grip_out is not None and (pose_branch["enabled"] or joint_out is None)
+    if gripper_on_pose_side:
+        pose_side_parts.append(grip_out)
+    if pose_side_parts:
+        blocks.append(np.concatenate(pose_side_parts, axis=-1).reshape(history_steps, -1))
+
+    if joint_out is not None:
+        joint_side_parts = [joint_out]
+        if grip_out is not None and not gripper_on_pose_side:
+            joint_side_parts.append(grip_out)
+        blocks.append(np.concatenate(joint_side_parts, axis=-1).reshape(history_steps, -1))
+
+    result = np.concatenate(blocks, axis=-1).astype(np.float32, copy=False)
     return result.reshape(-1) if flatten else result
 
 
@@ -108,12 +171,22 @@ def references_from_sample(sample: Mapping[str, Any]) -> References:
 
 
 def state_width(policy: PolicySemantics, arm: ArmSelection = "both") -> int:
+    if is_legacy_policy(policy):
+        timing = policy["timing"]
+        policy = resolve_policy(policy, horizon=timing["action_horizon"], sample_hz=timing.get("sample_hz", 30.0))
     arms = 2 if arm == "both" else 1
+    state = policy["state"]
     width = 0
-    if policy["state"]["pose"]["enabled"]:
-        width += pose_width(policy["state"]["pose"]["coordinates"]["rotation"])
-    if policy["state"]["joint"]["enabled"]:
-        width += JOINT_ARM_DIM
+    if state["pose"]["enabled"]:
+        components = state["pose"]["components"]
+        if components["position"]:
+            width += 3
+        if components["rotation"]:
+            width += ROTATION_WIDTHS[state["pose"]["coordinates"]["rotation"]]
+    if state["joint"]["enabled"]:
+        width += JOINT_ARM_DIM - 1
+    if state["gripper"]["enabled"]:
+        width += 1
     return width * arms * policy["timing"]["history_steps"]
 
 
@@ -136,14 +209,22 @@ class ActionCodec:
     policy: PolicySemantics
     arm: ArmSelection = "both"
 
+    def _resolved_policy(self) -> PolicySemantics:
+        if is_legacy_policy(self.policy):
+            timing = self.policy["timing"]
+            return resolve_policy(
+                self.policy, horizon=timing["action_horizon"], sample_hz=timing.get("sample_hz", 30.0)
+            )
+        return self.policy
+
     @property
     def dimensions(self) -> tuple[int, int]:
         """(model_dim, wire_dim)."""
-        return action_dimensions(self.policy, self.arm)
+        return action_dimensions(self._resolved_policy(), self.arm)
 
     def encode(self, actions: ArrayLike, obs: Mapping[str, ArrayLike]) -> NDArray:
         """(T, wire_dim) absolute wire actions -> (T, model_dim) model targets."""
-        kind, branch = active_action(self.policy)
+        kind, branch = active_action(self._resolved_policy())
         _, wire_dim = self.dimensions
         values = np.asarray(actions, dtype=np.float32)
         if values.ndim != 2 or values.shape[-1] != wire_dim or not np.isfinite(values).all():
@@ -152,8 +233,8 @@ class ActionCodec:
         values = values[..., selection]
         if kind == "pose":
             return _encode_pose_values(values, obs, branch, self.arm)
-        if branch["delta"]:
-            reference = _read_reference_vector(obs, "joint", branch["reference"]["source"])[selection]
+        if branch["delta"]["enabled"]:
+            reference = _read_reference_vector(obs, "joint", branch["delta"]["reference"])[selection]
             return _apply_joint_delta(values, reference, branch, inverse=False)
         return values.copy()
 
@@ -163,7 +244,7 @@ class ActionCodec:
         Extra trailing columns (model padding) are dropped. A single-arm policy
         fills the other arm with its measured values.
         """
-        kind, branch = active_action(self.policy)
+        kind, branch = active_action(self._resolved_policy())
         model_dim, wire_dim = self.dimensions
         values = np.asarray(actions, dtype=np.float32)
         if values.ndim != 2 or not len(values) or values.shape[-1] < model_dim or not np.isfinite(values).all():
@@ -171,18 +252,18 @@ class ActionCodec:
         values = values[..., :model_dim].copy()
         selection = arm_slice(self.arm, wire_dim)
         measured = _read_reference_vector(obs, kind, "state") if self.arm != "both" else None
-        if branch["delta"]:
-            source = branch["reference"]["source"]
+        if branch["delta"]["enabled"]:
+            source = branch["delta"]["reference"]
             reference = (
                 measured if measured is not None and source == "state" else _read_reference_vector(obs, kind, source)
             )[selection]
         if kind == "pose":
             frame = _policy_frame(branch["coordinates"], obs)
-            if branch["delta"]:
+            if branch["delta"]["enabled"]:
                 reference = to_policy_frame(reference, frame, arm=self.arm)
                 values = _apply_pose_delta(values, reference, branch, frame["rotation"], inverse=True)
             values = from_policy_frame(values, frame, arm=self.arm)
-        elif branch["delta"]:
+        elif branch["delta"]["enabled"]:
             values = _apply_joint_delta(values, reference, branch, inverse=True)
         if measured is None:
             return values
@@ -216,9 +297,10 @@ def _policy_frame(coordinates: Coordinates, obs: Mapping[str, ArrayLike]) -> dic
 def _encode_pose_values(values, obs, branch, arm):
     frame = _policy_frame(branch["coordinates"], obs)
     values = to_policy_frame(values, frame, arm=arm)
-    if not branch["delta"]:
+    delta = branch["delta"]
+    if not delta["enabled"]:
         return values
-    reference = _read_reference_vector(obs, "pose", branch["reference"]["source"])[arm_slice(arm, POSE_DIM)]
+    reference = _read_reference_vector(obs, "pose", delta["reference"])[arm_slice(arm, POSE_DIM)]
     return _apply_pose_delta(
         values, to_policy_frame(reference, frame, arm=arm), branch, frame["rotation"], inverse=False
     )
@@ -231,15 +313,16 @@ def _apply_pose_delta(values, reference, branch, rotation, *, inverse):
     chunk uses one observation-time reference; step uses each previous target.
     Coordinates and rotation representation must already match on both inputs.
     """
-    width, scope = pose_width(rotation), branch["reference"]["scope"]
-    if branch["method"] == "component":
+    delta = branch["delta"]
+    width, scope = pose_width(rotation), delta["scope"]
+    if delta["mode"] == "component":
         return _apply_component_delta(values, reference, width, scope, inverse=inverse)
     return _apply_se3_delta(values, reference, width, rotation, scope, inverse=inverse)
 
 
 def _apply_joint_delta(values, reference, branch, *, inverse):
     """Subtract joint references, or add them back; retain absolute grippers."""
-    return _apply_component_delta(values, reference, JOINT_ARM_DIM, branch["reference"]["scope"], inverse=inverse)
+    return _apply_component_delta(values, reference, JOINT_ARM_DIM, branch["delta"]["scope"], inverse=inverse)
 
 
 def _apply_component_delta(values, reference, arm_width, scope, *, inverse):
