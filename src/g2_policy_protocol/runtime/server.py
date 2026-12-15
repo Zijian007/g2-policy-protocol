@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import http
 import logging
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Protocol
@@ -115,25 +116,53 @@ class PolicyServer:
         create_session = getattr(self._policy, "new_session", None)
         session = create_session() if callable(create_session) else self._policy
         self._validate_backend(session)
-        await websocket.send(codec.dumps(self._metadata, encoding=encoding))
-        while True:
-            try:
-                raw = await websocket.recv()
-            except ConnectionClosed:
-                return
-            response = await self._handle_request(session, raw, encoding)
-            try:
-                await websocket.send(codec.dumps(response, encoding=encoding))
-            except ConnectionClosed:
-                return
+        disconnected = threading.Event()
+        try:
+            await websocket.send(codec.dumps(self._metadata, encoding=encoding))
+            while True:
+                try:
+                    raw = await websocket.recv()
+                except ConnectionClosed:
+                    return
+                response = await self._handle_request(session, raw, encoding, disconnected=disconnected, websocket=websocket)
+                if response is None:
+                    return
+                try:
+                    await websocket.send(codec.dumps(response, encoding=encoding))
+                except ConnectionClosed:
+                    return
+        finally:
+            disconnected.set()
 
-    async def _handle_request(self, session: PolicyBackend, raw: bytes | str, encoding: str):
+    @staticmethod
+    def _is_disconnected(disconnected: threading.Event, websocket) -> bool:
+        if disconnected.is_set():
+            return True
+        if websocket is not None:
+            close_code = getattr(websocket, "close_code", None)
+            if close_code is not None:
+                return True
+            state = getattr(websocket, "state", None)
+            if state is not None and getattr(state, "name", None) in ("CLOSING", "CLOSED"):
+                return True
+        return False
+
+    async def _handle_request(
+        self,
+        session: PolicyBackend,
+        raw: bytes | str,
+        encoding: str,
+        *,
+        disconnected: threading.Event | None = None,
+        websocket=None,
+    ):
         """One exchange: decode/validate -> worker -> validate result -> response.
 
         Input errors are invalid_request. Model/reset/output errors are
         inference_error. Every response carries the incoming request ID.
         """
         start = time.monotonic()
+        cancel_event = disconnected if disconnected is not None else threading.Event()
         payload = None
         try:
             payload = codec.loads(raw, encoding=encoding)
@@ -149,11 +178,18 @@ class PolicyServer:
 
         try:
             async with self._model_lock:
+                if self._is_disconnected(cancel_event, websocket):
+                    logger.info("Skipping queued %s for closed client connection", "reset" if is_reset else "inference")
+                    return None
                 loop = asyncio.get_running_loop()
                 if is_reset:
-                    await loop.run_in_executor(self._worker, session.reset)
+                    await loop.run_in_executor(self._worker, self._reset, session, cancel_event)
+                    if self._is_disconnected(cancel_event, websocket):
+                        return None
                     return protocol.build_reset_ack(request_id=request["request_id"])
-                result, timing = await loop.run_in_executor(self._worker, self._infer, session, request)
+                result, timing = await loop.run_in_executor(self._worker, self._infer, session, request, cancel_event)
+                if result is None or self._is_disconnected(cancel_event, websocket):
+                    return None
             return protocol.build_response(
                 request_id=request["request_id"],
                 actions=result["actions"],
@@ -172,15 +208,25 @@ class PolicyServer:
         except Exception as exc:
             return _error_response(payload, "inference_error", exc)
 
+    def _reset(self, session: PolicyBackend, cancel_event: threading.Event | None = None) -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            return
+        session.reset()
+
     def _infer(
         self,
         session: PolicyBackend,
         request: ObservationRequest,
-    ) -> tuple[InferenceResult, dict[str, float]]:
+        cancel_event: threading.Event | None = None,
+    ) -> tuple[InferenceResult | None, dict[str, float]]:
         """One worker job: decode exactly the frames used by this observation."""
+        if cancel_event is not None and cancel_event.is_set():
+            return None, {}
         start = time.monotonic()
         observation = decode_observation(request, self._metadata)
         decode_ms = (time.monotonic() - start) * 1000
+        if cancel_event is not None and cancel_event.is_set():
+            return None, {"decode_ms": decode_ms}
         start = time.monotonic()
         result = session.infer(observation)
         return result, {"decode_ms": decode_ms, "infer_ms": (time.monotonic() - start) * 1000}

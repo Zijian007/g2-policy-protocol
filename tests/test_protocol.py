@@ -548,3 +548,44 @@ def test_reset_parser_checks_capability_and_envelope(enabled):
     for bad in (None, {"type": "reset"}, {**payload, "request_id": -1}, {**payload, "unexpected": 1}):
         with pytest.raises(ValueError):
             p.parse_reset(bad, metadata=meta)
+
+
+@pytest.mark.parametrize(
+    "bad_vector",
+    [
+        [True] * 20,
+        np.ones(20, dtype=bool),
+        ["0.0"] * 20,
+        np.array(["1.0"] * 20),
+        [0.0] * 19 + [True],
+    ],
+)
+def test_numeric_vector_and_actions_reject_booleans_and_strings(bad_vector):
+    from g2_policy_protocol import validation
+
+    with pytest.raises(ValueError, match="numeric"):
+        validation.finite_vector(bad_vector, 20, "state")
+    with pytest.raises(ValueError, match="numeric"):
+        validation.finite_action_rows([bad_vector], 20, "actions")
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"rtc_enabled": True, "inference_delay": -1, "prev_chunk_left_over": np.zeros((3, 20), np.float32)}, "integer >= 0"),
+        ({"rtc_enabled": True, "inference_delay": True, "prev_chunk_left_over": np.zeros((3, 20), np.float32)}, "integer >= 0"),
+        ({"rtc_enabled": True, "inference_delay": 2, "prev_chunk_left_over": None}, "requires prev_chunk_left_over"),
+    ],
+)
+def test_parse_rtc_rejects_invalid_delay_and_missing_prefix(kwargs, match):
+    meta = metadata(required_cameras=[], rtc_supported=True, action_horizon=10)
+    payload = {
+        "type": p.OBS_TYPE,
+        "request_id": 1,
+        "prompt": "pick",
+        "state": np.zeros(20, np.float32),
+        "images": {},
+        **kwargs,
+    }
+    with pytest.raises(ValueError, match=match):
+        p.parse_request(payload, metadata=meta)

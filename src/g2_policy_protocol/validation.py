@@ -6,10 +6,39 @@ from collections.abc import Mapping
 import numpy as np
 
 
+def _reject_python_non_numeric(value, name):
+    if isinstance(value, (list, tuple)):
+        for item in value:
+            _reject_python_non_numeric(item, name)
+        return
+    if isinstance(value, np.ndarray):
+        if value.dtype == np.bool_ or value.dtype.kind not in ("i", "u", "f"):
+            raise ValueError(f"{name} must contain numeric values, got dtype {value.dtype}")
+        return
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating)):
+        raise ValueError(f"{name} must contain numeric values, got {type(value).__name__}")
+
+
+def _as_numeric_float32(value, name):
+    if isinstance(value, np.ndarray):
+        raw = value
+        if raw.dtype == np.bool_ or raw.dtype.kind in ("U", "S"):
+            raise ValueError(f"{name} must contain numeric values, got dtype {raw.dtype}")
+        if raw.dtype == object:
+            for item in raw.flat:
+                if isinstance(item, (bool, np.bool_)) or not isinstance(item, (int, float, np.integer, np.floating)):
+                    raise ValueError(f"{name} must contain numeric values, got {type(item).__name__}")
+        elif raw.dtype.kind not in ("i", "u", "f"):
+            raise ValueError(f"{name} must contain numeric values, got dtype {raw.dtype}")
+        return np.asarray(raw, dtype=np.float32)
+    _reject_python_non_numeric(value, name)
+    return np.asarray(value, dtype=np.float32)
+
+
 def finite_vector(value, dim, name):
     if value is None:
         raise ValueError(f"{name} is required")
-    arr = np.asarray(value, dtype=np.float32)
+    arr = _as_numeric_float32(value, name)
     if arr.shape != (dim,) or not np.isfinite(arr).all():
         raise ValueError(f"{name} must be finite ({dim},), got {arr.shape}")
     return np.ascontiguousarray(arr)
@@ -18,7 +47,7 @@ def finite_vector(value, dim, name):
 def finite_action_rows(value, dim, name="actions"):
     if value is None:
         raise ValueError(f"{name} are required")
-    arr = np.asarray(value, dtype=np.float32)
+    arr = _as_numeric_float32(value, name)
     if arr.ndim != 2 or not len(arr) or arr.shape[1] != dim or not np.isfinite(arr).all():
         raise ValueError(f"{name} must be finite nonempty (T, {dim}), got {arr.shape}")
     return np.ascontiguousarray(arr)

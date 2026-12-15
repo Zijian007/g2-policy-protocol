@@ -477,12 +477,15 @@ def _parse_rtc(
 ) -> tuple[bool, int, NDArray[np.float32] | None]:
     """Return (enabled, inference_delay, prefix); RTC fields require rtc_enabled."""
     enabled = payload.get("rtc_enabled", False)
-    delay = int(payload.get("inference_delay", 0))
+    check.boolean(enabled, "rtc_enabled")
+    delay = check.integer(payload.get("inference_delay", 0), "inference_delay", 0)
     raw_prefix = payload.get("prev_chunk_left_over")
     if enabled and not metadata["rtc_supported"]:
         raise ValueError("server does not support RTC")
     if not enabled and (delay or raw_prefix is not None):
         raise ValueError("RTC fields require rtc_enabled=true")
+    if raw_prefix is None and delay > 0:
+        raise ValueError("inference_delay > 0 requires prev_chunk_left_over")
     prefix = None if raw_prefix is None else _parse_actions(raw_prefix, metadata)
     if delay >= metadata["action_horizon"]:
         raise ValueError("inference_delay exceeds action horizon")

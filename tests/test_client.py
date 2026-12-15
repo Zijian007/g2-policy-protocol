@@ -172,3 +172,69 @@ def test_cancel_while_connect_is_opening_discards_the_new_socket():
             client.connect()
     websocket.close_socket.assert_called_once()
     websocket.recv.assert_not_called()
+
+
+def test_infer_timeout_budget_covers_prepare_and_send():
+    client, websocket = connected_client()
+    client._metadata["required_cameras"] = ["head_color"]
+    client._metadata["image_sizes"] = {"head_color": [8, 12]}
+
+    now = [100.0]
+    observed_recv_timeouts = []
+    original_prepare = client._prepare_images
+
+    def slow_prepare(images, metadata):
+        now[0] += 0.35
+        return original_prepare(images, metadata)
+
+    def slow_send(payload):
+        now[0] += 0.25
+
+    def fake_recv(*, timeout=None):
+        observed_recv_timeouts.append(timeout)
+        return codec.dumps(protocol.build_response(request_id=1, actions=np.zeros((1, 20)), metadata=client.metadata))
+
+    client._prepare_images = slow_prepare
+    websocket.send.side_effect = slow_send
+    websocket.recv.side_effect = fake_recv
+    with patch("g2_policy_protocol.runtime.client.time.monotonic", side_effect=lambda: now[0]):
+        client.infer(
+            prompt="test",
+            state=np.zeros(20),
+            images={"head_color": np.zeros((8, 12, 3), np.uint8)},
+            recv_timeout_s=1.0,
+        )
+    assert len(observed_recv_timeouts) == 1
+    assert observed_recv_timeouts[0] == pytest.approx(0.4, abs=1e-6)
+
+
+def test_infer_aborts_before_send_when_prepare_exhausts_timeout():
+    client, websocket = connected_client()
+    now = [10.0]
+
+    def slow_prepare(images, metadata):
+        now[0] += 0.6
+        return {}
+
+    client._prepare_images = slow_prepare
+    with patch("g2_policy_protocol.runtime.client.time.monotonic", side_effect=lambda: now[0]):
+        with pytest.raises(TimeoutError, match="timed out"):
+            client.infer(prompt="test", state=np.zeros(20), images={}, recv_timeout_s=0.5)
+    websocket.send.assert_not_called()
+    websocket.close_socket.assert_called_once()
+
+
+def test_connect_with_stop_event_allows_handshake_beyond_250ms():
+    client = PolicyClient(connect_timeout_s=5.0)
+    websocket = Mock()
+    metadata = protocol.build_metadata(policy_hz=30, required_cameras=[])
+    websocket.recv.return_value = codec.dumps(metadata)
+    seen_open_timeouts = []
+
+    def fake_connect(*args, **kwargs):
+        seen_open_timeouts.append(kwargs["open_timeout"])
+        return websocket
+
+    with patch("g2_policy_protocol.runtime.client.connect", side_effect=fake_connect):
+        client.connect(stop_event=Event())
+    assert seen_open_timeouts and seen_open_timeouts[0] > 0.25

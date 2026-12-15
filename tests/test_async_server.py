@@ -188,3 +188,53 @@ def test_image_decode_runs_on_worker_while_other_connections_can_handshake(monke
             server._worker.shutdown(wait=True)
 
     asyncio.run(run())
+
+
+def test_queued_request_is_skipped_if_client_disconnects_while_waiting_for_lock():
+    metadata = protocol.build_metadata(policy_hz=30, action_horizon=1, required_cameras=[])
+    request = protocol.build_request(
+        request_id=1, prompt="test", state=np.zeros(20, np.float32), images={}, metadata=metadata,
+    )
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    class Backend:
+        def new_session(self):
+            session = type(self)()
+            session.index = len(calls)
+            return session
+
+        def infer(self, obs):
+            calls.append("infer")
+            if len(calls) == 1:
+                started.set()
+                assert release.wait(3)
+            return {"actions": np.zeros((1, 20), np.float32)}
+
+    async def run():
+        server = PolicyServer(Backend(), metadata=metadata)
+        first, second = FakeConnection(), FakeConnection()
+        t1 = asyncio.create_task(server._handler(first))
+        t2 = asyncio.create_task(server._handler(second))
+        try:
+            await first.get()
+            await second.get()
+            await first.put(request)
+            assert await asyncio.to_thread(started.wait, 2)
+            # Second client queues behind first, then closes before acquiring lock.
+            await second.put(request)
+            await asyncio.sleep(0.02)
+            second.close_code = 1001
+            release.set()
+            response = await first.get()
+            protocol.parse_response(response, request_id=1, metadata=metadata)
+            await asyncio.sleep(0.05)
+            assert calls == ["infer"]
+        finally:
+            release.set()
+            for task in (t1, t2):
+                task.cancel()
+            await asyncio.gather(t1, t2, return_exceptions=True)
+            server._worker.shutdown(wait=True)
+
+    asyncio.run(run())

@@ -136,13 +136,13 @@ class PolicyClient:
             try:
                 budget = max(0.001, deadline - time.monotonic())
                 if stop_event is not None:
-                    budget = min(budget, 0.25)
+                    budget = min(budget, 1.0)
                 self._ws = connect(self._uri, compression=None, max_size=None, open_timeout=budget, proxy=None)
                 if self._cancelled:
                     raise ConnectionError("policy client cancelled")
                 budget = max(0.001, deadline - time.monotonic())
                 if stop_event is not None:
-                    budget = min(budget, 0.25)
+                    budget = min(budget, 1.0)
                 metadata = codec.loads(self._ws.recv(timeout=budget), encoding=self._encoding)
                 protocol.validate_metadata(metadata, policy_hz=self._policy_hz, require_rtc=self._require_rtc)
                 if self._cancelled or (stop_event is not None and stop_event.is_set()):
@@ -195,6 +195,10 @@ class PolicyClient:
         quantities requested by metadata are sent. History and command reference
         sampling belong to the caller. A failed exchange is never replayed.
         """
+        if recv_timeout_s is not None and (
+            isinstance(recv_timeout_s, bool) or not math.isfinite(recv_timeout_s) or recv_timeout_s <= 0
+        ):
+            raise ValueError("recv_timeout_s must be positive and finite")
         if self._cancelled:
             raise ConnectionError("policy client cancelled")
         if self._ws is None:
@@ -203,6 +207,7 @@ class PolicyClient:
         assert metadata is not None  # connect() validated the handshake.
         stats = self.last_stats = InferStats.for_images(images, metadata["image_encoding"])
         start = time.monotonic()
+        deadline = start + float(recv_timeout_s) if recv_timeout_s is not None else None
         prepared = None
         if context is None or "image_history" not in context:
             prepared = self._prepare_images(images, metadata)
@@ -223,7 +228,7 @@ class PolicyClient:
             prev_chunk_left_over=prev_chunk_left_over if rtc_enabled else None,
         )
         stats.pack_s = time.monotonic() - start
-        response = self._exchange(request, recv_timeout_s=recv_timeout_s)
+        response = self._exchange(request, recv_timeout_s=recv_timeout_s, deadline=deadline)
         try:
             actions = protocol.parse_response(response, request_id=self._request_id, metadata=metadata)
         except Exception:
@@ -236,6 +241,10 @@ class PolicyClient:
 
     def reset(self, *, recv_timeout_s: float | None = 30.0) -> None:
         """Wait until this connection's backend has cleared its episode state."""
+        if recv_timeout_s is not None and (
+            isinstance(recv_timeout_s, bool) or not math.isfinite(recv_timeout_s) or recv_timeout_s <= 0
+        ):
+            raise ValueError("recv_timeout_s must be positive and finite")
         if self._cancelled:
             raise ConnectionError("policy client cancelled")
         if self._ws is None:
@@ -243,31 +252,51 @@ class PolicyClient:
         self._request_id += 1
         metadata = self._metadata
         assert metadata is not None
+        deadline = time.monotonic() + float(recv_timeout_s) if recv_timeout_s is not None else None
         request = protocol.build_reset(request_id=self._request_id, metadata=metadata)
-        response = self._exchange(request, recv_timeout_s=recv_timeout_s)
+        response = self._exchange(request, recv_timeout_s=recv_timeout_s, deadline=deadline)
         try:
             protocol.parse_reset_ack(response, request_id=self._request_id)
         except Exception:
             self._abort_socket()
             raise
 
-    def _exchange(self, request: Mapping[str, Any], *, recv_timeout_s: float | None) -> Any:
+    def _remaining_timeout(self, deadline: float | None, recv_timeout_s: float | None) -> float | None:
+        if deadline is None:
+            return None
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"policy request timed out after {recv_timeout_s}s on {self._uri}")
+        return remaining
+
+    def _exchange(
+        self,
+        request: Mapping[str, Any],
+        *,
+        recv_timeout_s: float | None,
+        deadline: float | None = None,
+    ) -> Any:
         """Encode, send once, receive once. All exchange failures discard the socket."""
         if self._cancelled:
             raise ConnectionError("policy client cancelled")
         websocket = self._ws
         if websocket is None:
             raise ConnectionError("policy connection closed before sending request")
+        if deadline is None and recv_timeout_s is not None:
+            deadline = time.monotonic() + float(recv_timeout_s)
         try:
+            self._remaining_timeout(deadline, recv_timeout_s)
             start = time.monotonic()
             packed = codec.dumps(request, encoding=self._encoding)
             self.last_stats.pack_s += time.monotonic() - start
             self.last_stats.wire_bytes = len(packed.encode("utf-8")) if isinstance(packed, str) else len(packed)
+            self._remaining_timeout(deadline, recv_timeout_s)
             start = time.monotonic()
             websocket.send(packed)
             self.last_stats.send_s = time.monotonic() - start
+            remaining = self._remaining_timeout(deadline, recv_timeout_s)
             start = time.monotonic()
-            frame = websocket.recv(timeout=recv_timeout_s)
+            frame = websocket.recv(timeout=remaining)
             response = codec.loads(frame, encoding=self._encoding)
             self.last_stats.recv_s = time.monotonic() - start
             return response
