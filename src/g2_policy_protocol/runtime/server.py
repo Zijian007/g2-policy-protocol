@@ -177,7 +177,9 @@ class PolicyServer:
             return _error_response(payload, "invalid_request", exc)
 
         try:
+            lock_wait_start = time.monotonic()
             async with self._model_lock:
+                queue_ms = (time.monotonic() - lock_wait_start) * 1000
                 if self._is_disconnected(cancel_event, websocket):
                     logger.info("Skipping queued %s for closed client connection", "reset" if is_reset else "inference")
                     return None
@@ -190,6 +192,7 @@ class PolicyServer:
                 result, timing = await loop.run_in_executor(self._worker, self._infer, session, request, cancel_event)
                 if result is None or self._is_disconnected(cancel_event, websocket):
                     return None
+            total_ms = (time.monotonic() - start) * 1000
             return protocol.build_response(
                 request_id=request["request_id"],
                 actions=result["actions"],
@@ -197,8 +200,9 @@ class PolicyServer:
                 server_timing={
                     **result.get("server_timing", {}),
                     **timing,
+                    "queue_ms": queue_ms,
                     "unpack_ms": unpack_ms,
-                    "process_ms": (time.monotonic() - start) * 1000,
+                    "total_ms": total_ms,
                 },
                 policy_timing=result.get("policy_timing"),
                 rtc_info=result.get("rtc_info"),

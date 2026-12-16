@@ -128,7 +128,7 @@ def test_history_uses_cached_wire_frames_and_skips_current_preparation(image_enc
     )
     client.infer(images={"head_color": frame}, context={"image_history": {"head_color": frames}}, observation_time_ns=1)
     request = codec.loads(websocket.send.call_args.args[0])
-    assert "images" not in request and client.last_stats.letterbox_s == 0
+    assert "images" not in request and client.last_stats.prepare_image_s == 0
     np.testing.assert_array_equal(request["context"]["image_history"]["head_color"], frames)
     client._prepare_images.assert_not_called()
 
@@ -238,3 +238,32 @@ def test_connect_with_stop_event_allows_handshake_beyond_250ms():
     with patch("g2_policy_protocol.runtime.client.connect", side_effect=fake_connect):
         client.connect(stop_event=Event())
     assert seen_open_timeouts and seen_open_timeouts[0] > 0.25
+
+
+def test_infer_stats_records_server_and_policy_stage_timings():
+    from g2_policy_protocol.runtime.client import InferStats
+
+    stats = InferStats()
+    stats.record_response(
+        {
+            "server_timing": {
+                "queue_ms": 1.5,
+                "decode_ms": 2.2,
+                "infer_ms": 18.0,
+                "total_ms": 22.5,
+            },
+            "policy_timing": {
+                "preprocess_ms": 1.1,
+                "sample_ms": 15.4,
+                "postprocess_ms": 0.9,
+                "infer_ms": 17.4,
+            },
+        }
+    )
+    assert stats.server_queue_ms == 1.5
+    assert stats.server_decode_ms == 2.2
+    assert stats.server_infer_ms == 18.0
+    assert stats.server_total_ms == 22.5
+    assert stats.policy_ms == 17.4
+    assert stats.server_timing["queue_ms"] == 1.5
+    assert stats.policy_timing["sample_ms"] == 15.4

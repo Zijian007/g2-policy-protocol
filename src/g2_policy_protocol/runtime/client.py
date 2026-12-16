@@ -33,24 +33,22 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class InferStats:
-    """Last call's timings (seconds locally, milliseconds from the server).
-
-    letterbox_s includes all image preparation, including stretch and JPEG.
-    gpu_ms is the server's infer_ms diagnostic, not a GPU-only measurement.
-    Existing names are retained for robot-side telemetry consumers.
-    """
+    """Last call's timings (seconds locally, milliseconds from the server)."""
 
     pack_s: float = 0.0
-    letterbox_s: float = 0.0
+    prepare_image_s: float = 0.0
     send_s: float = 0.0
     recv_s: float = 0.0
     wire_bytes: int = 0
     src_hw: str = ""
     image_encoding: str = "raw"
-    gpu_ms: float | None = None
-    policy_ms: float | None = None
-    server_process_ms: float | None = None
+    server_queue_ms: float | None = None
     server_decode_ms: float | None = None
+    server_infer_ms: float | None = None
+    server_total_ms: float | None = None
+    policy_ms: float | None = None
+    server_timing: dict[str, float] | None = None
+    policy_timing: dict[str, float] | None = None
     rtc_info: dict[str, Any] | None = None
 
     @classmethod
@@ -62,11 +60,17 @@ class InferStats:
         return cls(src_hw=",".join(sizes), image_encoding=encoding)
 
     def record_response(self, response: Mapping[str, Any]) -> None:
-        server = response.get("server_timing", {})
-        self.gpu_ms = server.get("infer_ms")
-        self.policy_ms = response.get("policy_timing", {}).get("infer_ms")
-        self.server_process_ms = server.get("process_ms", self.gpu_ms)
+        raw_server = response.get("server_timing")
+        server = {str(k): float(v) for k, v in raw_server.items()} if isinstance(raw_server, Mapping) else {}
+        raw_policy = response.get("policy_timing")
+        policy = {str(k): float(v) for k, v in raw_policy.items()} if isinstance(raw_policy, Mapping) else {}
+        self.server_timing = server or None
+        self.policy_timing = policy or None
+        self.server_queue_ms = server.get("queue_ms")
         self.server_decode_ms = server.get("decode_ms")
+        self.server_infer_ms = server.get("infer_ms")
+        self.server_total_ms = server.get("total_ms", self.server_infer_ms)
+        self.policy_ms = policy.get("infer_ms")
         self.rtc_info = response.get("rtc_info")
 
 
@@ -211,7 +215,7 @@ class PolicyClient:
         prepared = None
         if context is None or "image_history" not in context:
             prepared = self._prepare_images(images, metadata)
-            stats.letterbox_s = time.monotonic() - start
+            stats.prepare_image_s = time.monotonic() - start
         self._request_id += 1
         spec = metadata["observation_spec"]
         request = protocol.build_request(
