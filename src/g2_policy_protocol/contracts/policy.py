@@ -68,8 +68,7 @@ class PolicySemantics(TypedDict):
 # --- Read-only policy queries --------------------------------------------------
 
 SOURCES = ("state", "action")
-METHODS = ("component", "se3")
-DELTA_MODES = METHODS
+DELTA_MODES = ("component", "se3")
 KINDS = ("pose", "joint")
 STATE_BRANCHES = ("pose", "joint", "gripper")
 IMAGE_HISTORY_MODES = ("latest", "contact_sheet")
@@ -112,65 +111,15 @@ def action_source(policy: PolicySemantics) -> str:
     return branch["source"]
 
 
-def _branch_uses_legacy_delta(branch: Any) -> bool:
-    if not isinstance(branch, Mapping):
-        return False
-    return (
-        ("delta" in branch and not isinstance(branch["delta"], Mapping))
-        or "method" in branch
-        or "reference" in branch
-    )
-
-
-def is_legacy_state(state: Any) -> bool:
-    """True when a state mapping uses an older schema (missing gripper, flat pose flags, or legacy delta)."""
-    if not isinstance(state, Mapping):
-        return False
-    if "gripper" not in state and ("pose" in state or "joint" in state):
-        return True
-    pose = state.get("pose")
-    if isinstance(pose, Mapping):
-        if "components" not in pose or "position" in pose or "rotation" in pose:
-            return True
-        if _branch_uses_legacy_delta(pose):
-            return True
-    if _branch_uses_legacy_delta(state.get("joint")):
-        return True
-    return False
-
-
-def is_legacy_policy(policy: Any) -> bool:
-    """True when a policy mapping uses any legacy state or action branch layout."""
-    if not isinstance(policy, Mapping):
-        return False
-    if is_legacy_state(policy.get("state")):
-        return True
-    action = policy.get("action")
-    if isinstance(action, Mapping):
-        if any(_branch_uses_legacy_delta(action.get(kind)) for kind in KINDS):
-            return True
-    return False
-
-
-def _canonical_policy(policy: Mapping[str, Any]) -> Mapping[str, Any]:
-    if is_legacy_policy(policy):
-        return normalize_legacy_policy(policy)
-    return policy
-
-
-def _state_mapping(policy: Mapping[str, Any]) -> Mapping[str, Any]:
-    return _canonical_policy(policy)["state"]
-
-
 def active_state_branches(policy: PolicySemantics) -> tuple[str, ...]:
     """Return enabled state branches in canonical order (empty tuple for vision-only)."""
-    state = _state_mapping(policy)
+    state = policy["state"]
     return tuple(name for name in STATE_BRANCHES if state[name]["enabled"])
 
 
 def gripper_source(policy: PolicySemantics) -> Literal["pose", "joint"]:
     """Infer which wire modality supplies the state gripper reading (pose -> joint -> active action)."""
-    state = _state_mapping(policy)
+    state = policy["state"]
     if state["pose"]["enabled"]:
         return "pose"
     if state["joint"]["enabled"]:
@@ -181,7 +130,7 @@ def gripper_source(policy: PolicySemantics) -> Literal["pose", "joint"]:
 
 def state_uses_kind(policy: PolicySemantics, kind: str) -> bool:
     """True when pose/joint wire values are needed by any enabled state branch."""
-    state = _state_mapping(policy)
+    state = policy["state"]
     if kind == "pose":
         return state["pose"]["enabled"] or (state["gripper"]["enabled"] and gripper_source(policy) == "pose")
     if kind == "joint":
@@ -196,9 +145,8 @@ def uses_kind(policy: PolicySemantics, kind: str) -> bool:
 
 def command_reference_kinds(policy: PolicySemantics) -> tuple[str, ...]:
     """Kinds with an enabled branch relative to the recorded command (needs command_<kind>)."""
-    canonical = _canonical_policy(policy)
-    state = canonical["state"]
-    action = canonical["action"]
+    state = policy["state"]
+    action = policy["action"]
     return tuple(
         kind
         for kind in KINDS
@@ -208,7 +156,7 @@ def command_reference_kinds(policy: PolicySemantics) -> tuple[str, ...]:
 
 def uses_arm_base(policy: PolicySemantics) -> bool:
     """True when an enabled pose branch is expressed in arm_base_link (needs base_to_parent)."""
-    state = _state_mapping(policy)
+    state = policy["state"]
     return any(
         branch["enabled"] and branch["coordinates"]["parent_frame"] == "arm_base_link"
         for branch in (state["pose"], policy["action"]["pose"])
@@ -218,76 +166,6 @@ def uses_arm_base(policy: PolicySemantics) -> bool:
 def _relative_to_command(branch):
     delta = branch["delta"]
     return branch["enabled"] and delta["enabled"] and delta["reference"] == "action"
-
-
-def _normalize_legacy_branch(branch: dict[str, Any], path: str) -> dict[str, Any]:
-    """Convert legacy ``delta: bool / method / reference: {source, scope}`` into ``delta: {enabled, mode, reference, scope}``."""
-    out = copy.deepcopy(branch)
-    has_legacy_delta = (
-        ("delta" in out and not isinstance(out["delta"], dict))
-        or "method" in out
-        or "reference" in out
-    )
-    if not has_legacy_delta:
-        return out
-    if "delta" in out and isinstance(out["delta"], dict):
-        raise ValueError(f"{path}: cannot mix nested delta block with legacy method/reference fields")
-    delta_raw = out.pop("delta", False)
-    if type(delta_raw) is not bool:
-        raise ValueError(f"{path}.delta must be a YAML boolean or mapping")
-    method_val = out.pop("method", None)
-    ref_raw = out.pop("reference", None)
-    if ref_raw is not None:
-        if not isinstance(ref_raw, dict) or set(ref_raw) - {"source", "scope"}:
-            raise ValueError(f"{path}.reference fields must be ['scope', 'source']")
-        ref_source = ref_raw.get("source")
-        ref_scope = ref_raw.get("scope")
-    else:
-        ref_source = None
-        ref_scope = None
-    out["delta"] = {
-        "enabled": delta_raw,
-        "mode": method_val,
-        "reference": ref_source,
-        "scope": ref_scope,
-    }
-    return out
-
-
-def normalize_legacy_policy(raw: Mapping[str, Any]) -> dict[str, Any]:
-    """Normalize older policy dicts (legacy flat delta, flat pose flags, or missing gripper) in memory."""
-    result = copy.deepcopy(dict(raw))
-    state = result.get("state")
-    if isinstance(state, dict):
-        pose = state.get("pose")
-        if isinstance(pose, dict):
-            pose = _normalize_legacy_branch(pose, "policy.state.pose")
-            if "position" in pose or "rotation" in pose:
-                if "components" in pose:
-                    raise ValueError("policy.state.pose: cannot mix components block with legacy position/rotation")
-                comps: dict[str, Any] = {}
-                if "position" in pose:
-                    comps["position"] = pose.pop("position")
-                if "rotation" in pose:
-                    comps["rotation"] = pose.pop("rotation")
-                pose["components"] = comps
-            elif "components" not in pose:
-                pose["components"] = copy.deepcopy(POSE_COMPONENTS)
-            state["pose"] = pose
-        joint = state.get("joint")
-        if isinstance(joint, dict):
-            state["joint"] = _normalize_legacy_branch(joint, "policy.state.joint")
-        if "gripper" not in state and ("pose" in state or "joint" in state):
-            pose_enabled = state["pose"].get("enabled", True) if isinstance(state.get("pose"), dict) else True
-            joint_enabled = state["joint"].get("enabled", False) if isinstance(state.get("joint"), dict) else False
-            if type(pose_enabled) is bool and type(joint_enabled) is bool:
-                state["gripper"] = {"enabled": pose_enabled or joint_enabled}
-    action = result.get("action")
-    if isinstance(action, dict):
-        for kind in KINDS:
-            if isinstance(action.get(kind), dict):
-                action[kind] = _normalize_legacy_branch(action[kind], f"policy.action.{kind}")
-    return result
 
 
 # --- Resolution and validation ------------------------------------------------
@@ -330,9 +208,8 @@ def resolve_policy(raw: Mapping[str, Any], *, horizon: int, sample_hz: float = 3
             raise ValueError(
                 "policy.timing.action_horizon must match the model prediction horizon; adapters cannot override it"
             )
-    normalized = normalize_legacy_policy(raw) if is_legacy_policy(raw) else dict(raw)
     policy = default_policy_dict(horizon=horizon, sample_hz=sample_hz)
-    merge(policy, normalized, "policy")
+    merge(policy, dict(raw), "policy")
     validate_policy(policy)
     return policy
 
@@ -341,8 +218,6 @@ def merge(base, override, path=""):
     """Merge explicit branch switches and partial leaves."""
     if not isinstance(override, dict):
         raise ValueError(f"{path or 'settings'} must be a YAML mapping")
-    if path == "policy" and is_legacy_policy(override):
-        override = normalize_legacy_policy(override)
     for key, value in override.items():
         name = f"{path}.{key}" if path else key
         if key not in base:

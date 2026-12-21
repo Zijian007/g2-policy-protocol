@@ -20,8 +20,6 @@ from g2_policy_protocol.contracts.policy import (
     PolicySemantics,
     active_action,
     gripper_source,
-    is_legacy_policy,
-    resolve_policy,
 )
 from g2_policy_protocol.types import JOINT_ARM_DIM, JOINT_DIM, POSE_ARM_DIM, POSE_DIM
 
@@ -84,9 +82,6 @@ def encode_state(
     ``flatten=False`` keeps (history_steps, dims) for temporal policies.
     When pose, joint, and gripper are all disabled, returns a 0-D state array.
     """
-    if is_legacy_policy(policy):
-        timing = policy["timing"]
-        policy = resolve_policy(policy, horizon=timing["action_horizon"], sample_hz=timing.get("sample_hz", 30.0))
     history_steps = policy["timing"]["history_steps"]
     state_cfg = policy["state"]
     pose_branch = state_cfg["pose"]
@@ -171,9 +166,6 @@ def references_from_sample(sample: Mapping[str, Any]) -> References:
 
 
 def state_width(policy: PolicySemantics, arm: ArmSelection = "both") -> int:
-    if is_legacy_policy(policy):
-        timing = policy["timing"]
-        policy = resolve_policy(policy, horizon=timing["action_horizon"], sample_hz=timing.get("sample_hz", 30.0))
     arms = 2 if arm == "both" else 1
     state = policy["state"]
     width = 0
@@ -209,22 +201,14 @@ class ActionCodec:
     policy: PolicySemantics
     arm: ArmSelection = "both"
 
-    def _resolved_policy(self) -> PolicySemantics:
-        if is_legacy_policy(self.policy):
-            timing = self.policy["timing"]
-            return resolve_policy(
-                self.policy, horizon=timing["action_horizon"], sample_hz=timing.get("sample_hz", 30.0)
-            )
-        return self.policy
-
     @property
     def dimensions(self) -> tuple[int, int]:
         """(model_dim, wire_dim)."""
-        return action_dimensions(self._resolved_policy(), self.arm)
+        return action_dimensions(self.policy, self.arm)
 
     def encode(self, actions: ArrayLike, obs: Mapping[str, ArrayLike]) -> NDArray:
         """(T, wire_dim) absolute wire actions -> (T, model_dim) model targets."""
-        kind, branch = active_action(self._resolved_policy())
+        kind, branch = active_action(self.policy)
         _, wire_dim = self.dimensions
         values = np.asarray(actions, dtype=np.float32)
         if values.ndim != 2 or values.shape[-1] != wire_dim or not np.isfinite(values).all():
@@ -244,7 +228,7 @@ class ActionCodec:
         Extra trailing columns (model padding) are dropped. A single-arm policy
         fills the other arm with its measured values.
         """
-        kind, branch = active_action(self._resolved_policy())
+        kind, branch = active_action(self.policy)
         model_dim, wire_dim = self.dimensions
         values = np.asarray(actions, dtype=np.float32)
         if values.ndim != 2 or not len(values) or values.shape[-1] < model_dim or not np.isfinite(values).all():

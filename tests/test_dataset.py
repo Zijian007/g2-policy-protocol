@@ -99,16 +99,12 @@ def test_fractional_pose_references_restore_labels(reference):
         {
             "state": {
                 "pose": {
-                    "delta": True,
-                    "method": "component",
-                    "reference": {"source": reference, "scope": "chunk"},
+                    "delta": {"enabled": True, "mode": "component", "reference": reference, "scope": "chunk"},
                 }
             },
             "action": {
                 "pose": {
-                    "delta": True,
-                    "method": "component",
-                    "reference": {"source": reference, "scope": "step"},
+                    "delta": {"enabled": True, "mode": "component", "reference": reference, "scope": "step"},
                 }
             },
             "timing": {"sample_hz": 8, "history_steps": 2},
@@ -138,18 +134,14 @@ def test_joint_only_state_samples_its_reference_and_history(reference):
                 "pose": {"enabled": False},
                 "joint": {
                     "enabled": True,
-                    "delta": True,
-                    "method": "component",
-                    "reference": {"source": reference, "scope": "chunk"},
+                    "delta": {"enabled": True, "mode": "component", "reference": reference, "scope": "chunk"},
                 },
             },
             "action": {
                 "pose": {"enabled": False},
                 "joint": {
                     "enabled": True,
-                    "delta": True,
-                    "method": "component",
-                    "reference": {"source": "state", "scope": "chunk"},
+                    "delta": {"enabled": True, "mode": "component", "reference": "state", "scope": "chunk"},
                 },
             },
             "timing": {"sample_hz": 4, "history_steps": 2},
@@ -187,9 +179,11 @@ def test_arm_base_is_interpolated_even_with_a_separate_state_frame(index, positi
 def test_moving_waist_uses_current_frame_for_history_and_entire_chunk(arm, method, scope):
     pose = {
         "coordinates": {"parent_frame": "arm_base_link"},
-        "delta": method is not None,
-        "method": method,
-        "reference": {"source": "state", "scope": scope} if method else {"source": None, "scope": None},
+        "delta": (
+            {"enabled": True, "mode": method, "reference": "state", "scope": scope}
+            if method
+            else {"enabled": False}
+        ),
     }
     policy = resolve_policy(
         {

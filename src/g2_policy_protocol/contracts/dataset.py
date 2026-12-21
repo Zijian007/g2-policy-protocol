@@ -84,15 +84,6 @@ class DiskColumnKeys:
     action_joint: str = "action.joint"
     action_torso: str = "action.torso"
     action_head: str = "action.head"
-    qa_action_pose_minus_state_pose: str = "qa.action_pose_minus_state_pose"
-
-    def vector_columns(self) -> tuple[str, ...]:
-        return (
-            self.state_joint,
-            self.state_pose,
-            self.action_pose,
-            self.action_joint,
-        )
 
 
 @dataclass(frozen=True, slots=True)

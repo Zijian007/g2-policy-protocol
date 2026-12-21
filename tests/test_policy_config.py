@@ -31,10 +31,11 @@ METHOD_SCOPES = [(None, None), ("component", "chunk"), ("component", "step"), ("
 @pytest.mark.parametrize("rotation", ["rot6d", "quaternion", "axis_angle"])
 @pytest.mark.parametrize("arm", ["both", "left", "right"])
 def test_pose_method_and_scope_match_geometry_and_restore_wire_targets(method, scope, rotation, arm):
-    spec = {"coordinates": {"rotation": rotation}, "delta": method is not None}
+    spec: dict = {"coordinates": {"rotation": rotation}}
     if method is not None:
-        spec["method"] = method
-        spec["reference"] = {"source": "state", "scope": scope}
+        spec["delta"] = {"enabled": True, "mode": method, "reference": "state", "scope": scope}
+    else:
+        spec["delta"] = {"enabled": False}
     policy = resolve_policy({"action": {"pose": spec}}, horizon=3)
     start = transform([0.4, -0.3, 0.6], [0.2, -0.1, np.pi / 2])
     matrices = [
@@ -76,9 +77,7 @@ def test_state_history_uses_the_configured_method_and_chunk_reference(method, ro
             "state": {
                 "pose": {
                     "coordinates": {"rotation": rotation},
-                    "delta": True,
-                    "method": method,
-                    "reference": {"source": "state", "scope": "chunk"},
+                    "delta": {"enabled": True, "mode": method, "reference": "state", "scope": "chunk"},
                 }
             },
             "timing": {"history_steps": 2},
@@ -114,9 +113,7 @@ def test_se3_chunk_keeps_distinct_arm_references_and_absolute_grippers(rotation,
             "action": {
                 "pose": {
                     "coordinates": {"rotation": rotation},
-                    "delta": True,
-                    "method": "se3",
-                    "reference": {"source": "state", "scope": "chunk"},
+                    "delta": {"enabled": True, "mode": "se3", "reference": "state", "scope": "chunk"},
                 }
             }
         },
@@ -144,14 +141,19 @@ def test_se3_chunk_keeps_distinct_arm_references_and_absolute_grippers(rotation,
 @pytest.mark.parametrize(
     "spec,message",
     [
-        ({"delta": "true"}, "delta must be a YAML boolean"),
-        ({"delta": 1}, "delta must be a YAML boolean"),
-        ({"delta": True}, "delta.mode must be"),
+        ({"delta": "true"}, "delta must be a YAML mapping"),
+        ({"delta": 1}, "delta must be a YAML mapping"),
+        ({"delta": True}, "delta must be a YAML mapping"),
+        ({"method": "se3"}, "Unknown YAML field"),
+        ({"reference": {"source": "state", "scope": "chunk"}}, "Unknown YAML field"),
+        ({"delta": {"enabled": "true"}}, "delta.enabled must be a YAML boolean"),
+        ({"delta": {"enabled": 1}}, "delta.enabled must be a YAML boolean"),
+        ({"delta": {"enabled": True}}, "delta.mode must be"),
         ({"coordinates": {"parent_frame": "reference"}}, "parent_frame must be one of"),
-        ({"delta": False, "reference": {"source": "state", "scope": "chunk"}}, "reference/scope requires"),
-        ({"delta": True, "method": "se3", "reference": {"source": "object", "scope": "chunk"}}, "must be one of"),
+        ({"delta": {"enabled": False, "reference": "state", "scope": "chunk"}}, "reference/scope requires"),
+        ({"delta": {"enabled": True, "mode": "se3", "reference": "object", "scope": "chunk"}}, "must be one of"),
         (
-            {"delta": True, "method": "component", "reference": {"source": "state", "scope": "sequence"}},
+            {"delta": {"enabled": True, "mode": "component", "reference": "state", "scope": "sequence"}},
             "delta.scope",
         ),
         ({"quantity": "twist"}, "quantity must be one of"),
@@ -170,9 +172,7 @@ def test_state_relative_to_itself_requires_history():
             {
                 "state": {
                     "pose": {
-                        "delta": True,
-                        "method": "component",
-                        "reference": {"source": "state", "scope": "chunk"},
+                        "delta": {"enabled": True, "mode": "component", "reference": "state", "scope": "chunk"},
                     }
                 }
             },
@@ -219,9 +219,7 @@ def test_se3_action_advertises_only_the_needed_command_context(source, context):
         {
             "action": {
                 "pose": {
-                    "delta": True,
-                    "method": "se3",
-                    "reference": {"source": source, "scope": "chunk"},
+                    "delta": {"enabled": True, "mode": "se3", "reference": source, "scope": "chunk"},
                 }
             }
         },
@@ -240,7 +238,7 @@ def test_policy_capabilities_exposes_action_source(source):
 
 def test_relative_labels_do_not_mutate_config_or_observations():
     raw = {
-        "action": {"pose": {"delta": True, "method": "component", "reference": {"source": "action", "scope": "step"}}}
+        "action": {"pose": {"delta": {"enabled": True, "mode": "component", "reference": "action", "scope": "step"}}}
     }
     original = copy.deepcopy(raw)
     policy = resolve_policy(raw, horizon=3)
@@ -260,9 +258,7 @@ def test_joint_se3_is_rejected():
                     "pose": {"enabled": False},
                     "joint": {
                         "enabled": True,
-                        "delta": True,
-                        "method": "se3",
-                        "reference": {"source": "state", "scope": "chunk"},
+                        "delta": {"enabled": True, "mode": "se3", "reference": "state", "scope": "chunk"},
                     },
                 }
             },

@@ -30,9 +30,7 @@ async def serve_worker(args):
     else:
         raw["action"] = {
             "pose": {
-                "delta": True,
-                "method": "component",
-                "reference": {"source": "state", "scope": "chunk"},
+                "delta": {"enabled": True, "mode": "component", "reference": "state", "scope": "chunk"},
             }
         }
     settings = resolve_policy(raw, horizon=4)
@@ -105,12 +103,8 @@ def check_stack(args):
     from g2_policy_protocol.runtime.images import encode_jpeg
 
     sys.path.insert(0, str(args.stack_root))
-    from wholebody.external_services.policy.runtime import execution
-    from wholebody.external_services.policy.runtime.transport import (
-        G2WebSocketPolicyClient,
-    )
-
-    resolve_execution_steps = getattr(execution, "resolve_execution_steps", None)
+    from wholebody.app.policy.loop.control import resolve_execution_steps
+    from wholebody.app.policy.transport.websocket_client import G2WebSocketPolicyClient
 
     manifest = {}
     for name in ("wholebody", "lerobot-finetune", "openpi", "g2-policy-protocol"):
@@ -171,10 +165,7 @@ def check_stack(args):
                 with G2WebSocketPolicyClient(port=port, encoding=encoding) as client:
                     metadata = client.metadata
                     assert metadata["extensions"]["response_mode"] == "full_chunk"
-                    if resolve_execution_steps is None:
-                        assert execution.execution_plan(metadata, fallback_horizon=4, execution_steps=2) == (2, 4)
-                    else:
-                        assert resolve_execution_steps(metadata, fallback_horizon=4, execution_steps=2) == 2
+                    assert resolve_execution_steps(metadata, fallback_horizon=4, execution_steps=2) == 2
                     pose = np.tile([0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5], 2).astype(np.float32)
                     joint = np.zeros(16, np.float32)
                     image = np.full((8, 8, 3), 128, np.uint8)

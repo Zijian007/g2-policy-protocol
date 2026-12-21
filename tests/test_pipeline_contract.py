@@ -44,16 +44,12 @@ def test_shared_capabilities_require_real_reference_histories():
             "state": {
                 "joint": {
                     "enabled": True,
-                    "delta": True,
-                    "method": "component",
-                    "reference": {"source": "action", "scope": "chunk"},
+                    "delta": {"enabled": True, "mode": "component", "reference": "action", "scope": "chunk"},
                 }
             },
             "action": {
                 "pose": {
-                    "delta": True,
-                    "method": "component",
-                    "reference": {"source": "action", "scope": "chunk"},
+                    "delta": {"enabled": True, "mode": "component", "reference": "action", "scope": "chunk"},
                 }
             },
             "timing": {"history_steps": 3, "stride_steps": 2},

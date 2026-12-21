@@ -44,9 +44,7 @@ def test_delta_state_still_requires_its_declared_measured_reference():
                 "pose": {"enabled": False},
                 "joint": {
                     "enabled": True,
-                    "delta": True,
-                    "method": "component",
-                    "reference": {"source": "state", "scope": "chunk"},
+                    "delta": {"enabled": True, "mode": "component", "reference": "state", "scope": "chunk"},
                 },
             },
             "timing": {"history_steps": 2},
@@ -169,33 +167,28 @@ def test_pose_subcomponents_gripper_only_and_vision_only():
         )
 
 
-def test_legacy_state_normalization_and_image_history_validation():
-    legacy = resolve_policy(
-        {
-            "state": {
-                "pose": {
-                    "enabled": True,
-                    "delta": True,
-                    "method": "se3",
-                    "reference": {"source": "state", "scope": "chunk"},
+def test_legacy_policy_fields_are_rejected_and_image_history_is_validated():
+    with pytest.raises(ValueError, match="delta must be a YAML mapping"):
+        resolve_policy(
+            {
+                "state": {
+                    "pose": {
+                        "enabled": True,
+                        "delta": True,
+                        "method": "se3",
+                        "reference": {"source": "state", "scope": "chunk"},
+                    }
                 },
-                "joint": {"enabled": False},
+                "timing": {"history_steps": 2},
             },
-            "timing": {"history_steps": 2},
-        },
-        horizon=4,
-    )
-    assert legacy["state"]["pose"]["enabled"] is True
-    assert legacy["state"]["pose"]["components"] == {"position": True, "rotation": True}
-    assert legacy["state"]["pose"]["delta"] == {
-        "enabled": True,
-        "mode": "se3",
-        "reference": "state",
-        "scope": "chunk",
-    }
-    assert legacy["state"]["gripper"]["enabled"] is True
-    assert legacy["state"]["joint"]["enabled"] is False
-    assert legacy["timing"]["image_history"] == "latest"
+            horizon=4,
+        )
+
+    with pytest.raises(ValueError, match="Unknown YAML field: policy.state.pose.position"):
+        resolve_policy({"state": {"pose": {"position": True}}}, horizon=4)
+
+    default = resolve_policy({}, horizon=4)
+    assert default["timing"]["image_history"] == "latest"
 
     contact = resolve_policy({"timing": {"image_history": "contact_sheet"}}, horizon=4)
     assert contact["timing"]["image_history"] == "contact_sheet"

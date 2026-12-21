@@ -28,21 +28,21 @@ LeRobot 和 OpenPI 使用同一套 `policy.state/action/timing`，约定如何�
 | 输入什么？ | `data.cameras`、`policy.state`、数据集任务文本 | State 至少启用 joint/pose 一支，也可同时启用；固定读取实测数据。任务文本仍由各模型的数据流程处理。 |
 | 预测什么控制量、学习谁的轨迹？ | `policy.action`、`policy.action.*.source` | Action 恰好启用 pose/joint 一支，预测末端位姿或关节位置目标；source 选择 action.* 指令列或 state.* 实测列。 |
 | 坐标系、末端点和旋转？ | `*.pose.coordinates` | `parent_frame` 选 base_link / arm_base_link；`ee_frame` 选 flange / 标定 TCP；`rotation` 选旋转编码。磁盘坐标声明是采集事实。 |
-| 是否编码相对量？ | `*.delta` | YAML 布尔值 `true` / `false`。false 保留原控制量；true 必须指定 method 和 reference。 |
-| 相对谁？ | `*.reference.source` | `state`（当前实测）或 `action`（当前指令）；它选择参考，不选择训练目标。 |
-| 整个序列如何用参考？ | `*.reference.scope` | `chunk`：全部相对同一参考。`step`：首个相对 source，后续相对前一个目标或历史帧。仅 delta=true 时指定。 |
-| 怎样计算相对量？ | `*.method` | `component`：编码后的分量差。`se3`：参考位姿到目标的相对变换，仅 pose。 |
+| 是否编码相对量？ | `*.delta.enabled` | YAML 布尔值 `true` / `false`。`false` 保留原控制量；`true` 必须指定 `delta.mode`、`delta.reference` 和 `delta.scope`。 |
+| 相对谁？ | `*.delta.reference` | `state`（当前实测）或 `action`（当前指令）；它选择参考，不选择训练目标。 |
+| 整个序列如何用参考？ | `*.delta.scope` | `chunk`：全部相对同一参考。`step`：首个相对 reference，后续相对前一个目标或历史帧。仅 `delta.enabled: true` 时指定。 |
+| 怎样计算相对量？ | `*.delta.mode` | `component`：编码后的分量差。`se3`：参考位姿到目标的相对变换，仅 pose。 |
 | 看多少历史、预测哪些时刻？ | `policy.timing` | 历史长度、采样频率、预测长度、首目标偏移和目标间隔。 |
 
-`*.pose.coordinates` 中的 `*` 指 `policy.state` 或 `policy.action`；`*.delta`、`*.method` 和 `*.reference` 中的 `*` 指具体的 pose/joint 分支。未启用分支保留配置，但不启用其数值语义；未知字段始终报错。夹爪始终是绝对闭合比例（0 开、1 闭），不参与坐标差分或序列累积。
+`*.pose.coordinates` 中的 `*` 指 `policy.state` 或 `policy.action`；`*.delta.*` 中的 `*` 指具体的 pose/joint 分支。未启用分支保留配置，但不启用其数值语义；未知字段始终报错。夹爪始终是绝对闭合比例（0 开、1 闭），不参与坐标差分或序列累积。
 
-`delta: true` 时，method 与 reference.source/scope 都必须有效；`delta: false` 时写法如下（reference 本身仍为映射）：
+`delta.enabled: true` 时，`mode`、`reference` 与 `scope` 都必须有效；`delta.enabled: false` 时写法如下：
 
 ```yaml
-delta: false
-method: null
-reference:
-  source: null
+delta:
+  enabled: false
+  mode: null
+  reference: null
   scope: null
 ```
 
@@ -56,12 +56,12 @@ experiment:
 policy:
   state:
     joint: {enabled: false}
+    gripper: {enabled: true}
     pose:
       enabled: true
+      components: {position: true, rotation: true}
       coordinates: {parent_frame: base_link, ee_frame: flange, rotation: rot6d}
-      delta: false
-      method: null
-      reference: {source: null, scope: null}
+      delta: {enabled: false, mode: null, reference: null, scope: null}
   action:
     joint: {enabled: false}
     pose:
@@ -69,10 +69,10 @@ policy:
       quantity: pose
       source: action       # T_target：取目标时刻的指令轨迹
       coordinates: {parent_frame: base_link, ee_frame: flange, rotation: rot6d}
-      delta: true
-      method: component
-      reference:
-        source: state      # T_current：取当前实测位姿作为初始参考
+      delta:
+        enabled: true
+        mode: component
+        reference: state   # T_current：取当前实测位姿作为初始参考
         scope: chunk
   timing:
     sample_hz: 30.0
@@ -84,13 +84,13 @@ policy:
 
 这段配置的含义是：模型看当前右臂绝对位姿，预测从当前时刻开始、以 30 Hz 采样的 50 帧指令目标；每帧的非夹爪标签都减去本次观测的实测参考，而不是逐帧累加。
 
-若采用 UMI 风格的相对末端表示，state.pose/action.pose 都设置 `delta: true`、`method: se3`、`reference: {source: state, scope: chunk}`、`rotation: rot6d`。State 历史和 Action 目标都变换到当前实测末端系；`parent_frame` 可以保持 `base_link`，原因见[父系与相对编码](#parent_frame-与-delta-的关系)。State 需要 `history_steps > 1`，否则位姿相对自身会变成单位变换，配置校验会拒绝。
+若采用 UMI 风格的相对末端表示，state.pose/action.pose 都设置 `delta: {enabled: true, mode: se3, reference: state, scope: chunk}`、`rotation: rot6d`。State 历史和 Action 目标都变换到当前实测末端系；`parent_frame` 可以保持 `base_link`，原因见[父系与相对编码](#parent_frame-与-delta-的关系)。State 需要 `history_steps > 1`，否则位姿相对自身会变成单位变换，配置校验会拒绝。
 
 要对应 UMI 从示教实测轨迹构造动作标签的方式，再设置 `action.pose.source: state`；保留 `source: action` 则仍学习指令轨迹。这里对照的是核心位姿表达；先将 TCP/flange 视为同一末端点，不涉及额外的 episode 起点朝向等输入。直接接入原始 UMI 数据还需转换数据格式、磁盘坐标和末端定义、rot6d 顺序与夹爪编码，不能只复制配置。
 
 模型输入布局由各模型适配器决定；共享 policy 只定义状态、动作、坐标和时间语义。
 
-OpenPI 和 LeRobot 的具体模型输入设置由各自仓库维护。OpenPI 自定义 YAML 是对完整默认配置的覆盖；在默认 action.pose 上只写 `delta: false` 会清空继承的 method 和 reference。
+OpenPI 和 LeRobot 的具体模型输入设置由各自仓库维护。自定义 YAML 是对完整默认配置的覆盖；在默认 action.pose 上只写 `delta: {enabled: false}` 会清空继承的 `mode`、`reference` 和 `scope`。
 
 ## 参考来源与序列
 
@@ -99,9 +99,9 @@ OpenPI 和 LeRobot 的具体模型输入设置由各自仓库维护。OpenPI 自
 | 字段 | 对应位姿矩阵 | 决定什么 |
 |---|---|---|
 | `action.pose.source` | `T_target(i)`，第 i 个目标 | `action`：目标时刻的指令位姿；`state`：目标时刻的实测位姿。 |
-| `action.pose.reference.source` | `T_current`，本次观测时刻的初始参考 | `state`：当前实测位姿；`action`：当前指令位姿。 |
+| `action.pose.delta.reference` | `T_current`，本次观测时刻的初始参考 | `state`：当前实测位姿；`action`：当前指令位姿。 |
 
-因此，两个 `source` 不是重复字段：前者回答“要预测谁”，后者回答“相对于谁”。例如 `source: state` 与 `reference.source: state` 表示“预测未来实测轨迹，并以当前实测位姿为参考”；`source: action` 与 `reference.source: state` 表示“预测未来指令轨迹，并以当前实测位姿为参考”。
+因此，两个字段不重复：前者回答“要预测谁”，后者回答“相对于谁”。例如 `source: state` 与 `delta.reference: state` 表示“预测未来实测轨迹，并以当前实测位姿为参考”；`source: action` 与 `delta.reference: state` 表示“预测未来指令轨迹，并以当前实测位姿为参考”。
 
 矩阵由配置选择的数据计算得到，并非 YAML 中直接保存的字段。目标时刻由 `policy.timing` 指定；`target_offset_steps=0` 时，首目标就是当前时刻。“未来轨迹”在这里包括这一首目标。
 
@@ -160,7 +160,7 @@ chunk 的参考仅在本次样本或推理请求内固定；下一次观测重�
 
 ### `parent_frame` 与 `delta` 的关系
 
-`parent_frame` 选择编码前目标和参考共同采用的父坐标系；`delta` 选择是否将它们编码为相对量。父系是表达绝对位姿的坐标系，`se3` 产生的相对量则在参考末端系中表达。以 `parent_frame: base_link`、`method: se3`、`scope: chunk` 为例：
+`parent_frame` 选择编码前目标和参考共同采用的父坐标系；`delta` 选择是否将它们编码为相对量。父系是表达绝对位姿的坐标系，`se3` 产生的相对量则在参考末端系中表达。以 `parent_frame: base_link`、`delta.mode: se3`、`delta.scope: chunk` 为例：
 
 ```text
 T_current   = 当前实测或当前指令在 base_link 下的末端位姿
@@ -168,7 +168,7 @@ T_target(i) = timing 指定的第 i 个目标在 base_link 下的末端位姿
 ΔT(i)       = inverse(T_current) · T_target(i)
 ```
 
-这里的 `T_current` 由 `action.pose.reference.source` 选择，`T_target(i)` 由 `action.pose.source` 选择；两者都使用 Action 分支的坐标设置，不由 State 输入分支的编码方式决定。`ee_frame: flange` 表示末端点是法兰；命名 TCP 则先应用 `flange_to_tcp` 固定变换。
+这里的 `T_current` 由 `action.pose.delta.reference` 选择，`T_target(i)` 由 `action.pose.source` 选择；两者都使用 Action 分支的坐标设置，不由 State 输入分支的编码方式决定。`ee_frame: flange` 表示末端点是法兰；命名 TCP 则先应用 `flange_to_tcp` 固定变换。
 
 上述计算对左右臂分别执行，不会把右法兰轴重定义成左法兰轴。`se3` 的平移 `R_ref.T @ (p_target - p_ref)` 沿各侧参考末端的局部轴表达；同样的局部 X/Y 增量，在左右臂上可能对应不同的基座方向。公共父系变换的抵消不代表左右局部轴已经对齐。 [法兰局部轴定义](lerobot-format.md#左右法兰的局部轴)
 
@@ -212,9 +212,9 @@ coordinates:
 |---|---|
 | `action.pose.quantity` | `pose`，末端位姿目标。 |
 | `action.joint.quantity` | 仅 `position`，关节位置目标，取 action.joint 或 state.joint。 |
-| `*.method` | 关节只能 `component`；`se3` 只允许 pose。 |
+| `*.delta.mode` | 关节只能 `component`；`se3` 只允许 pose。 |
 
-`delta: false` 时，method、reference.source 和 reference.scope 均为 null，reference 仍为映射。joint 分支没有 coordinates。模型可表达的控制量与域控已绑定的执行能力需分别确认，见各框架部署文档。
+`delta.enabled: false` 时，`delta.mode`、`delta.reference` 和 `delta.scope` 均为 null。joint 分支没有 coordinates。模型可表达的控制量与域控已绑定的执行能力需分别确认，见各框架部署文档。
 
 ## 采样与恢复
 

@@ -25,9 +25,7 @@ if __name__ == "__main__":
         {
             "action": {
                 "pose": {
-                    "delta": True,
-                    "method": "component",
-                    "reference": {"source": "state", "scope": "chunk"},
+                    "delta": {"enabled": True, "mode": "component", "reference": "state", "scope": "chunk"},
                 }
             },
         },
