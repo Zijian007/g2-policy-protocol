@@ -104,7 +104,7 @@ def check_stack(args):
 
     sys.path.insert(0, str(args.stack_root))
     from wholebody.app.policy.loop.control import resolve_execution_steps
-    from wholebody.app.policy.transport.websocket_client import G2WebSocketPolicyClient
+    from wholebody.app.policy.transport.client import G2WebSocketPolicyClient
 
     manifest = {}
     for name in ("wholebody", "lerobot-finetune", "openpi", "g2-policy-protocol"):
@@ -187,8 +187,8 @@ def check_stack(args):
                             )
                         }
                     request = {
-                        "task": "stack validation",
-                        "pose": pose,
+                        "prompt": "stack validation",
+                        "state": pose,
                         "joint_state": joint,
                         "images": {"head_color": image},
                         "context": context,

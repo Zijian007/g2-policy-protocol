@@ -202,7 +202,7 @@ PolicyServer(Backend(), metadata=metadata, host="0.0.0.0", port=8000).serve_fore
 
 自定义客户端使用 `g2_policy_protocol.runtime.client.PolicyClient`，示例见 [examples/minimal_client.py](../examples/minimal_client.py)。它与最小服务端可独立配对运行；客户端传入 RGB uint8 当前图像，公共客户端按声明缩放、编码并校验响应。历史图像由调用方采样、预先编码后通过 context 传入。
 
-wholebody 的 `G2WebSocketPolicyClient` 复用共享客户端，保留 `task/pose` 参数和 OpenCV 图像优化；控制层负责执行器能力检查。完整过程是：
+wholebody 的 `G2WebSocketPolicyClient` 直接使用共享客户端的 `prompt` 和 `state` 参数，仅覆写 OpenCV 图像预处理。控制层负责执行器能力检查。
 
 1. 连接并接收 metadata，用 `validate_metadata` 校验。频率不符或需要 RTC 但 server 不支持时立即拒绝；wholebody 在打开硬件前检查控制量是否有对应执行器。
 2. 按 metadata 采集观测、缩放和编码图像，发送 obs。

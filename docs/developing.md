@@ -164,7 +164,7 @@ with PolicyClient("ws://127.0.0.1:8000") as client:
 连接尝试在 `connect_timeout_s` 内重试；单次推理/reset 请求只发送一次。
 收到错误、响应不匹配、连接中断、消息无法解码或超时后关闭当前连接并抛异常。
 真实机器人由控制层负责历史采样、恢复策略、动作调度和执行。
-wholebody 的适配类复用共享传输，只保留 `task/pose` 参数名及 OpenCV 图像优化。
+wholebody 的 `G2WebSocketPolicyClient` 直接使用共享客户端的 `prompt` 和 `state` 参数，仅覆写 OpenCV 图像预处理。
 
 ## 已有 backend 的迁移
 
