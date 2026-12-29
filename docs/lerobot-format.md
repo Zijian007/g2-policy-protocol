@@ -145,7 +145,7 @@ LeRobot v2.1 / v3.0 物理目录
   meta/ + data/ + videos/
 ```
 
-G2 业务列由训练、回放和部署共用。当前录制过程由 Wholebody G2 插件与通用录制服务协作完成，直接写入 v2.1 / v3.0。追加契约与并发写入规则见 [Wholebody 数据集指南](../../wholebody/docs/user/collect/datasets.md#追加一致性与并发锁)。[数采仓库分工](../../wholebody/docs/dev/data-collect.md#数采仓库分工)
+G2 业务列由训练、回放和部署共用。当前录制过程由 `g2_data_collect` 的 G2 插件与通用录制服务 `episode_recorder` 协作完成，直接写入 v2.1 / v3.0。数采入口与离线工具见 [g2_data_collect](../../g2_data_collect/README.md)，追加契约与提交恢复见 [episode_recorder 配置与恢复](../../episode_recorder/README.md#配置与恢复)。
 
 ## 3. Feature 解释
 
@@ -274,7 +274,7 @@ p_base = R_base_flange @ p_flange + p
 
 左右分别使用 `R_left` 和 `R_right`。共同父系不要求两侧旋转相同；机械结构或法兰位置镜像，也不要求三个同名局部轴都直接镜像。每侧旋转均应满足 `R.T @ R = I`、`det(R) = +1`；纯反射的行列式为 −1，不能直接当作合法旋转使用。
 
-轴方向由机器人各侧法兰定义和当前姿态决定。本协议不增加右臂轴交换、取反或镜像来使两侧看起来一致。模型内部 `se3` 相对位姿也分别在各侧参考法兰系中表达；同一个局部平移数值不保证对应相同的基座方向。具体机器人安装关系见 [Wholebody 坐标说明](../../wholebody/docs/user/collect/schema.md#末端法兰与夹爪-tcp)。
+轴方向由机器人各侧法兰定义和当前姿态决定。本协议不增加右臂轴交换、取反或镜像来使两侧看起来一致。模型内部 `se3` 相对位姿也分别在各侧参考法兰系中表达；同一个局部平移数值不保证对应相同的基座方向。具体机器人安装关系与运动学计算见 [g2_data_collect 遥操宿主与租约](../../g2_data_collect/README.md#遥操宿主与租约)。
 
 ### 4.2 模型内部的 `arm_base_link`
 
@@ -308,7 +308,7 @@ Wholebody 录制按侧使用以下规则：
 - Gello 激活侧以指令关节 FK 生成法兰目标，未激活且无目标侧回退实测。
 - `action.joint` 优先使用关节指令与夹爪指令，缺关节指令时回退到实测关节与夹爪。
 
-目标存在不代表机器人已执行到位。这里的录制规则与 [wire 单臂模型返回完整双臂目标](protocol.md#数据约定) 时未执行侧填当前实测值的规则属于不同边界。实际采样与回退实现见 [Wholebody 字段契约](../../wholebody/docs/user/collect/schema.md#末端法兰与夹爪-tcp)。
+目标存在不代表机器人已执行到位。这里的录制规则与 [wire 单臂模型返回完整双臂目标](protocol.md#数据约定) 时未执行侧填当前实测值的规则属于不同边界。实际采样与回退实现见 [g2_data_collect 列定义与采样实现](../../g2_data_collect/src/g2_data_collect/g2_plugin/plugin.py)。
 
 导出默认使用：
 
@@ -347,7 +347,7 @@ policy:
 
 ## 6. 快照到业务列
 
-Wholebody 的 `FrameLayout` 按 G2 契约组装关节、位姿和夹爪数值列。G2 插件声明相机和插值通道，并提供帧投影入口。 [G2 布局](../../wholebody/plugins/recording/g2/layout.py) · [G2 录制插件](../../wholebody/plugins/recording/episode_recorder_bridge/recorder_plugin.py)
+`g2_data_collect` 的 G2 插件按 G2 契约组装关节、位姿和夹爪数值列，声明相机与插值通道并提供帧投影入口。 [G2 采样器](../../g2_data_collect/src/g2_data_collect/g2_plugin/sampler.py) · [G2 录制插件](../../g2_data_collect/src/g2_data_collect/g2_plugin/plugin.py)
 
 ## 7. 必需字段
 
@@ -428,12 +428,12 @@ wholebody：可以导出 v2.1、v3.0 或 both
    `src/g2_policy_protocol/contracts/dataset.py`
 3. policy 如何选择 state/action/reference：
    `src/g2_policy_protocol/contracts/policy.py`
-4. 从快照到业务列及旧库兼容策略见 [Wholebody 数采实现](../../wholebody/docs/dev/data-collect.md)。v2.1/v3.0 写入和提交恢复见 [episode_recorder](../../episode_recorder/docs/integration.md)。
+4. 从快照到业务列及数采入口见 [g2_data_collect](../../g2_data_collect/README.md)。v2.1/v3.0 写入和提交恢复见 [episode_recorder](../../episode_recorder/docs/integration.md)。
 
 ## 相关文档
 
 - G2 policy 字段、坐标和采样语义：[`policy-config.md`](policy-config.md)
-- [Wholebody 列名与坐标约定](../../wholebody/docs/user/collect/schema.md)
-- [Wholebody 数据集与新旧 v2.1 兼容](../../wholebody/docs/user/collect/datasets.md)
+- [g2_data_collect 数采与离线质检](../../g2_data_collect/README.md)
+- [episode_recorder 配置与恢复](../../episode_recorder/README.md#配置与恢复)
 - OpenPI G2 dataset adapter：`../openpi/src/openpi/adapters/g2/`
 - LeRobot G2 dataset adapter：`../lerobot-finetune/src/lerobot_finetune/adapters/g2/`
